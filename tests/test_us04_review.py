@@ -301,6 +301,93 @@ def test_us04_other_store_cannot_edit_or_confirm(client, product_id, inspection_
     assert _stock(client, product_id) == 0
 
 
+def test_us04_only_staff_or_owner_can_edit_check_or_confirm(
+    client, product_id, inspection_id
+):
+    # 판독 줄 수정·명세서 전체 칸 확인·확정은 직원·사장님만 한다.
+    # 같은 매장이어도 다른 역할이면 담당자 여부와 상관없이 403이다
+    from app.db import SessionLocal
+    from app.models.user import StoreUser
+
+    with SessionLocal() as db:
+        db.add(StoreUser(id=99, store_id=1, role="손님"))
+        db.commit()
+    guest = {"X-User-Id": "99"}
+
+    _upload(client, inspection_id, MATCHING_STATEMENT)
+    [line] = _get(client, inspection_id)["lines"]
+
+    responses = [
+        _patch_line(client, inspection_id, line["id"], {"quantity": 1}, headers=guest),
+        client.post(f"/inspections/{inspection_id}/summary-check", headers=guest),
+        _confirm(client, inspection_id, headers=guest),
+    ]
+    for response in responses:
+        assert response.status_code == 403, response.text
+        assert response.json()["error"] == {
+            "code": "FORBIDDEN_ROLE",
+            "message": "직원 또는 사장님만 할 수 있습니다",
+        }
+
+    after = _get(client, inspection_id)
+    assert after["status"] == "직원 확인 대기"
+    assert after["lines"][0]["quantity"] == 10
+    assert after["summary_checked"] is False
+    assert _stock(client, product_id) == 0
+
+    # 직원·사장님은 그대로 된다
+    assert _confirm(client, inspection_id, headers=STAFF).status_code == 200
+
+
+def test_us04_only_staff_or_owner_can_upload_or_add_line(
+    client, product_id, inspection_id
+):
+    # 명세서 올리기·줄 추가·예외 사진 올리기도 직원·사장님만 한다
+    from app.db import SessionLocal
+    from app.models.user import StoreUser
+
+    with SessionLocal() as db:
+        db.add(StoreUser(id=99, store_id=1, role="손님"))
+        db.commit()
+    guest = {"X-User-Id": "99"}
+    forbidden = {
+        "code": "FORBIDDEN_ROLE",
+        "message": "직원 또는 사장님만 할 수 있습니다",
+    }
+
+    response = client.post(
+        f"/inspections/{inspection_id}/document",
+        files={"file": ("statement.jpg", b"jpeg", "image/jpeg")},
+        headers=guest,
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["error"] == forbidden
+    before = _get(client, inspection_id)
+    assert before["status"] == "업로드 대기"
+    assert before["document"] is None
+
+    _upload(client, inspection_id, MATCHING_STATEMENT)
+    responses = [
+        client.post(
+            f"/inspections/{inspection_id}/lines",
+            json={"product_id": product_id, "quantity": 1},
+            headers=guest,
+        ),
+        client.post(
+            f"/inspections/{inspection_id}/exception-photos",
+            files={"file": ("box.jpg", b"jpeg", "image/jpeg")},
+            headers=guest,
+        ),
+    ]
+    for response in responses:
+        assert response.status_code == 403, response.text
+        assert response.json()["error"] == forbidden
+
+    assert len(_get(client, inspection_id)["lines"]) == 1
+    photos = client.get(f"/inspections/{inspection_id}/exception-photos", headers=STAFF)
+    assert photos.json() == []
+
+
 # ---------- (LLM) 이 단계에서는 LLM을 호출하지 않는다 ----------
 
 

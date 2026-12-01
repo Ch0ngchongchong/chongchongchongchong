@@ -336,8 +336,10 @@ file=@statement.jpg (image/jpeg)
 
 | 상황 | 상태 코드 | `error.code` | `error.message` |
 | --- | --- | --- | --- |
-| `업로드 대기`가 아님 (예: 이미 올려서 `직원 확인 대기`) | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(직원 확인 대기)에서는 할 수 없습니다 |
+| 검수 건이 없거나 다른 매장 검수 건 | `404` | `INSPECTION_NOT_FOUND` | 입고 검수 건을 찾을 수 없습니다 |
+| 직원·사장님이 아닌 역할 (담당 여부와 상관없이) | `403` | `FORBIDDEN_ROLE` | 직원 또는 사장님만 할 수 있습니다 |
 | 다른 직원이 담당하는 건 | `403` | `FORBIDDEN_ROLE` | 다른 직원이 담당하는 입고 건입니다 |
+| `업로드 대기`가 아님 (예: 이미 올려서 `직원 확인 대기`) | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(직원 확인 대기)에서는 할 수 없습니다 |
 | 사진·PDF가 아님 (기본 설정에서 `text/plain` 포함) | `400` | `UNSUPPORTED_FILE_TYPE` | 사진(JPG·PNG·HEIC) 또는 PDF만 올릴 수 있습니다 |
 | 빈 파일 | `400` | `EMPTY_FILE` | 빈 파일입니다 |
 | 10MB 초과 | `400` | `FILE_TOO_LARGE` | 10MB 이하 파일만 올릴 수 있습니다 |
@@ -380,8 +382,10 @@ Content-Type: application/json
 
 | 상황 | 상태 코드 | `error.code` | `error.message` |
 | --- | --- | --- | --- |
-| `직원 확인 대기`가 아님 | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(○○)에서는 할 수 없습니다 |
+| 검수 건이 없거나 다른 매장 검수 건 | `404` | `INSPECTION_NOT_FOUND` | 입고 검수 건을 찾을 수 없습니다 |
+| 직원·사장님이 아닌 역할 (담당 여부와 상관없이) | `403` | `FORBIDDEN_ROLE` | 직원 또는 사장님만 할 수 있습니다 |
 | 다른 직원이 담당하는 건 | `403` | `FORBIDDEN_ROLE` | 다른 직원이 담당하는 입고 건입니다 |
+| `직원 확인 대기`가 아님 | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(○○)에서는 할 수 없습니다 |
 | `quantity`가 0 이하 | `400` | `INVALID_QUANTITY` | 수량은 1 이상이어야 합니다 |
 | 등록되지 않은 상품 | `400` | `UNREGISTERED_PRODUCT` | 등록되지 않은 상품이 있습니다 |
 
@@ -438,8 +442,9 @@ Content-Type: application/json
 | 상황 | 상태 코드 | `error.code` | `error.message` |
 | --- | --- | --- | --- |
 | 검수 건이 없거나 다른 매장 검수 건 | `404` | `INSPECTION_NOT_FOUND` | 입고 검수 건을 찾을 수 없습니다 |
-| `직원 확인 대기`가 아님 (예: `재고 반영 완료` 뒤 — 재고 조정으로 따로 처리) | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(재고 반영 완료)에서는 할 수 없습니다 |
+| 직원·사장님이 아닌 역할 (담당 여부와 상관없이) | `403` | `FORBIDDEN_ROLE` | 직원 또는 사장님만 할 수 있습니다 |
 | 다른 직원이 담당하는 건 | `403` | `FORBIDDEN_ROLE` | 다른 직원이 담당하는 입고 건입니다 |
+| `직원 확인 대기`가 아님 (예: `재고 반영 완료` 뒤 — 재고 조정으로 따로 처리) | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(재고 반영 완료)에서는 할 수 없습니다 |
 | 이 검수 건에 없는 줄 ID | `404` | `LINE_NOT_FOUND` | 판독 줄을 찾을 수 없습니다 |
 | `quantity`·`manual_base_quantity`가 0 이하 | `400` | `INVALID_QUANTITY` | 수량은 1 이상이어야 합니다 |
 | 등록되지 않은 상품 (없는 ID, 다른 매장 상품 포함) | `400` | `UNREGISTERED_PRODUCT` | 등록되지 않은 상품이 있습니다 |
@@ -457,7 +462,7 @@ X-User-Id: 2
 
 **성공 — `200`**: 바뀐 검수 건 (`summary_checked`가 `true`)
 
-**실패**: 검수 건 1건 단위 공통 실패.
+**실패**: 검수 건 1건 단위 공통 실패. 검사 순서는 검수 건 없음(`404`) → 직원·사장님이 아닌 역할(`403` `FORBIDDEN_ROLE` "직원 또는 사장님만 할 수 있습니다") → 다른 직원이 담당하는 건(`403`) → 상태(`400`)다.
 
 ---
 
@@ -505,8 +510,9 @@ X-User-Id: 2
 
 | 상황 | 상태 코드 | `error.code` | `error.message` |
 | --- | --- | --- | --- |
-| `직원 확인 대기`가 아님 (예: 판독 전, 이미 확정함) | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(업로드 대기)에서는 할 수 없습니다 |
+| 직원·사장님이 아닌 역할 (담당 여부와 상관없이) | `403` | `FORBIDDEN_ROLE` | 직원 또는 사장님만 할 수 있습니다 |
 | 다른 직원이 담당하는 건 | `403` | `FORBIDDEN_ROLE` | 다른 직원이 담당하는 입고 건입니다 |
+| `직원 확인 대기`가 아님 (예: 판독 전, 이미 확정함) | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(업로드 대기)에서는 할 수 없습니다 |
 | 확인할 칸이 남아 있음 (`check_count` > 0) | `400` | `CHECK_REQUIRED` | 확인할 칸이 2개 남아 있습니다 |
 | 예외 건인데 사유가 없음·빈칸·공백만 있음 | `400` | `REASON_REQUIRED` | 예외 사유를 입력해 주세요 |
 

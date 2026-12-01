@@ -167,6 +167,7 @@ file=@box.jpg (image/jpeg)
 | 상황 | 상태 코드 | `error.code` | `error.message` |
 | --- | --- | --- | --- |
 | 검수 건이 없거나 다른 매장 검수 건 | `404` | `INSPECTION_NOT_FOUND` | 입고 검수 건을 찾을 수 없습니다 |
+| 직원·사장님이 아닌 역할 (담당 여부와 상관없이) | `403` | `FORBIDDEN_ROLE` | 직원 또는 사장님만 할 수 있습니다 |
 | 다른 직원이 담당하는 건 | `403` | `FORBIDDEN_ROLE` | 다른 직원이 담당하는 입고 건입니다 |
 | `직원 확인 대기`가 아님 | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(사장 승인 대기)에서는 할 수 없습니다 |
 | 사진이 아님 (PDF 포함) | `400` | `UNSUPPORTED_FILE_TYPE` | 사진만 올릴 수 있습니다 |
