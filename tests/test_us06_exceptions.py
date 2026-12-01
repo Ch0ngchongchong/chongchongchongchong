@@ -11,8 +11,10 @@
 
 import pytest
 
-OWNER = {"X-User-Id": "1"}
-STAFF = {"X-User-Id": "2"}
+from tests.auth_headers import auth_headers
+
+OWNER = auth_headers(1)
+STAFF = auth_headers(2)
 
 SEOUL_MILK = {
     "product_code": "P-0123",

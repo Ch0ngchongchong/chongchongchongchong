@@ -1,17 +1,18 @@
 import pytest
 
+from tests.auth_headers import auth_headers
 from tests.conftest import OWNER_ID_BY_STORE
 
 
 class ProductApi:
     """테스트 문장(store, product)을 API.md 항목 1·1-2 호출로 바꿔 주는 도우미.
-    store 번호는 그 매장 사장님의 X-User-Id로 보낸다 (API.md 공통 규칙)."""
+    store 번호는 그 매장 사장님의 Bearer 토큰으로 보낸다 (tests/auth_headers.py)."""
 
     def __init__(self, client):
         self.client = client
 
     def _headers(self, store):
-        return {"X-User-Id": str(OWNER_ID_BY_STORE[store])}
+        return auth_headers(OWNER_ID_BY_STORE[store])
 
     def create(self, store, product):
         response = self.client.post(
@@ -138,8 +139,8 @@ class ReceivingApi:
     """발주 → 명세서 업로드 → 확정을 매장 1 사용자로 진행하는 도우미.
     사용자: conftest.py 시드 — 1 = 매장 1 사장님, 2 = 매장 1 직원."""
 
-    OWNER = {"X-User-Id": "1"}
-    STAFF = {"X-User-Id": "2"}
+    OWNER = auth_headers(1)
+    STAFF = auth_headers(2)
 
     def __init__(self, client):
         self.client = client
@@ -319,7 +320,7 @@ def test_us08_staff_cannot_update_product(product_api, product):
     response = product_api.client.patch(
         f"/products/{created['id']}",
         json={"base_unit_price": 1},
-        headers={"X-User-Id": "2"},  # store 1 직원 (conftest SEED_USERS)
+        headers=auth_headers(2),  # store 1 직원 (conftest SEED_USERS)
     )
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "FORBIDDEN_ROLE"

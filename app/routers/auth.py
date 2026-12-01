@@ -1,6 +1,6 @@
-# 로그인(JWT, 2026-11-24 추가). 기존 X-User-Id 헤더 방식은 그대로 둔다 —
-# 바꾸지 않고 추가만 하기로 함 (서버 영역, 팀 확인 필요: 로그인 방식 자체는
-# API.md 공통 규칙에 "미정"으로 남아 있던 것이다).
+# 로그인(JWT, 2026-11-24 추가). 2026-12-01부터 X-User-Id 헤더는 기본으로
+# 꺼져 있고 ALLOW_X_USER_ID_HEADER로 로컬 개발에서만 켠다 (app/routers/products.py
+# get_current_user). 프론트가 Bearer로 옮기면 X-User-Id는 지운다.
 # StoreUser에는 아이디·이메일이 없어 store_user_id + 비밀번호로 로그인한다.
 # 회원가입 화면이 없는 지금 단계라, 비밀번호는 register-password로 처음
 # 한 번만 정할 수 있다(이미 있으면 거절) — 임시 동작이다.

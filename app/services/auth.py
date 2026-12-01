@@ -1,4 +1,5 @@
-# 로그인(JWT) — 2026-11-24 추가만 함, 기존 X-User-Id 헤더 방식은 그대로 둔다.
+# 로그인(JWT) — 2026-11-24 추가. 2026-12-01부터 X-User-Id 헤더는
+# ALLOW_X_USER_ID_HEADER 환경변수가 켜져 있을 때만(로컬 개발용) 받는다.
 # 시크릿 키는 환경변수 JWT_SECRET에서만 읽는다. 값은 코드에 쓰지 않는다.
 # 비밀번호 해시는 새 의존성을 더하지 않으려고 표준 라이브러리 pbkdf2_hmac을 쓴다.
 
@@ -19,6 +20,13 @@ def _jwt_secret() -> str:
     if not secret:
         raise RuntimeError("환경변수 JWT_SECRET이 설정되지 않았습니다.")
     return secret
+
+
+def x_user_id_header_allowed() -> bool:
+    """X-User-Id 헤더 인증을 받을지. 기본은 끔 — 운영에서는 켜지 않는다.
+    프론트가 아직 X-User-Id로 부르는 로컬 개발 환경에서만 1(또는 true)로 켠다.
+    요청마다 읽어 테스트에서 monkeypatch로 바꿀 수 있게 한다."""
+    return os.environ.get("ALLOW_X_USER_ID_HEADER", "").lower() in ("1", "true", "yes")
 
 
 def hash_password(password: str) -> str:

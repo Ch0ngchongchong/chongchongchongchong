@@ -14,14 +14,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.auth_headers import auth_headers
+
 # 아직 구현이 없는 인수 조건 표시. 기대값은 그대로 두고 표시만 한다.
 # strict=True라서 구현이 끝나 통과하면 이 표시 때문에 실패한다 → 그때 표시를 지운다
 NOT_IMPLEMENTED = pytest.mark.xfail(
     strict=True, reason="US-03 구현 전 (테스트 먼저 작성, document 이슈 #143)"
 )
 
-OWNER = {"X-User-Id": "1"}
-STAFF = {"X-User-Id": "2"}
+OWNER = auth_headers(1)
+STAFF = auth_headers(2)
 
 SEOUL_MILK = {
     "product_code": "P-0123",
