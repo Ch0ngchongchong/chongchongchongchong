@@ -11,10 +11,11 @@ from sqlalchemy import func, select
 from app.db import SessionLocal
 from app.models.inspection import Inspection
 from app.models.purchase_order import PurchaseOrder
+from tests.auth_headers import auth_headers
 
-OWNER = {"X-User-Id": "1"}
-STAFF = {"X-User-Id": "2"}
-OTHER_STORE_OWNER = {"X-User-Id": "3"}
+OWNER = auth_headers(1)
+STAFF = auth_headers(2)
+OTHER_STORE_OWNER = auth_headers(3)
 
 
 @pytest.fixture

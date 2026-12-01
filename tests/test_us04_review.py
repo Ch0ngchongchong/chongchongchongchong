@@ -13,15 +13,17 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.auth_headers import auth_headers
+
 # 아직 구현이 없는 인수 조건 표시. 기대값은 그대로 두고 표시만 한다.
 # strict=True라서 구현이 끝나 통과하면 이 표시 때문에 실패한다 → 그때 표시를 지운다
 NOT_IMPLEMENTED = pytest.mark.xfail(
     strict=True, reason="US-04 구현 전 (테스트 먼저 작성, document 이슈 #144)"
 )
 
-OWNER = {"X-User-Id": "1"}
-STAFF = {"X-User-Id": "2"}
-OTHER_STORE_OWNER = {"X-User-Id": "3"}
+OWNER = auth_headers(1)
+STAFF = auth_headers(2)
+OTHER_STORE_OWNER = auth_headers(3)
 
 SEOUL_MILK = {
     "product_code": "P-0123",
@@ -312,7 +314,7 @@ def test_us04_only_staff_or_owner_can_edit_check_or_confirm(
     with SessionLocal() as db:
         db.add(StoreUser(id=99, store_id=1, role="손님"))
         db.commit()
-    guest = {"X-User-Id": "99"}
+    guest = auth_headers(99)
 
     _upload(client, inspection_id, MATCHING_STATEMENT)
     [line] = _get(client, inspection_id)["lines"]
@@ -349,7 +351,7 @@ def test_us04_only_staff_or_owner_can_upload_or_add_line(
     with SessionLocal() as db:
         db.add(StoreUser(id=99, store_id=1, role="손님"))
         db.commit()
-    guest = {"X-User-Id": "99"}
+    guest = auth_headers(99)
     forbidden = {
         "code": "FORBIDDEN_ROLE",
         "message": "직원 또는 사장님만 할 수 있습니다",

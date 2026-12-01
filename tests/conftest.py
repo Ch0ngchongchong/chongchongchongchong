@@ -18,6 +18,12 @@ if not TEST_DATABASE_URL:
 # app.db는 불러올 때 DATABASE_URL을 읽으므로, app을 불러오기 전에 테스트 DB로 바꿔 둔다.
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
+# 테스트 요청은 Authorization: Bearer로 보낸다 (tests/auth_headers.py).
+# 토큰 서명용 시크릿은 테스트 전용 값으로 고정하고, X-User-Id 헤더는 운영과
+# 같게 꺼 둔다 — X-User-Id가 켜진 동작은 test_auth.py에서만 켜서 확인한다.
+os.environ["JWT_SECRET"] = "test-secret-do-not-use-in-prod-32bytes+"
+os.environ.pop("ALLOW_X_USER_ID_HEADER", None)
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.db import Base, SessionLocal, engine  # noqa: E402

@@ -13,7 +13,7 @@ from app.db import get_db
 from app.models.product import Product
 from app.models.user import StoreUser
 from app.schemas.product import ProductCreate, ProductOut, ProductUpdate
-from app.services.auth import decode_access_token
+from app.services.auth import decode_access_token, x_user_id_header_allowed
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -31,9 +31,10 @@ def get_current_user(
     x_user_id: int | None = Header(default=None, alias="X-User-Id"),
     db: Session = Depends(get_db),
 ) -> StoreUser:
-    """Authorization: Bearer <JWT>가 있으면 그걸로, 없으면 기존처럼 X-User-Id
-    헤더로 매장 사용자를 찾는다 (API.md 공통 규칙 [제안]. 2026-11-24: 로그인은
-    추가만 했다, X-User-Id를 없애지 않는다).
+    """Authorization: Bearer <JWT>로 매장 사용자를 찾는다.
+    X-User-Id 헤더는 환경변수 ALLOW_X_USER_ID_HEADER가 켜져 있을 때만
+    (로컬 개발용) 받는다. 2026-12-01: 운영에서 아무 id나 보내 다른 사람으로
+    인증되는 걸 막으려고 기본값을 껐다. 프론트가 Bearer로 옮기면 지운다.
     없는 사용자·유효하지 않은 토큰일 때의 응답은 API.md에 없어 미정이다.
     임시로 401을 돌려준다."""
     if authorization is not None and authorization.lower().startswith("bearer "):
@@ -45,6 +46,14 @@ def get_current_user(
         if user is None:
             raise HTTPException(status_code=401, detail="등록되지 않은 사용자입니다")
         return user
+    if x_user_id is not None and not x_user_id_header_allowed():
+        raise HTTPException(
+            status_code=401,
+            detail=(
+                "X-User-Id 헤더는 쓸 수 없습니다. "
+                "로그인 후 Authorization: Bearer 토큰을 보내 주세요"
+            ),
+        )
     if x_user_id is None:
         raise HTTPException(status_code=401, detail="인증 정보가 없습니다")
     user = db.get(StoreUser, x_user_id)

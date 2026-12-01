@@ -12,9 +12,11 @@
 
 import pytest
 
-OWNER = {"X-User-Id": "1"}
-STAFF = {"X-User-Id": "2"}
-OTHER_STORE_OWNER = {"X-User-Id": "3"}
+from tests.auth_headers import auth_headers
+
+OWNER = auth_headers(1)
+STAFF = auth_headers(2)
+OTHER_STORE_OWNER = auth_headers(3)
 
 
 @pytest.fixture

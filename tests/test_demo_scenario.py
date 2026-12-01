@@ -5,10 +5,12 @@
 
 import pytest
 
-OWNER = {"X-User-Id": "1"}
-STAFF = {"X-User-Id": "2"}
-OTHER_STORE_OWNER = {"X-User-Id": "3"}
-OTHER_STAFF = {"X-User-Id": "4"}  # store 1의 또 다른 직원 (담당 아님)
+from tests.auth_headers import auth_headers
+
+OWNER = auth_headers(1)
+STAFF = auth_headers(2)
+OTHER_STORE_OWNER = auth_headers(3)
+OTHER_STAFF = auth_headers(4)  # store 1의 또 다른 직원 (담당 아님)
 
 SEOUL_MILK = {
     "product_code": "P-0123",
