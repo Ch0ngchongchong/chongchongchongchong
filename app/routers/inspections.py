@@ -92,6 +92,18 @@ def _invalid_status(inspection: Inspection):
     )
 
 
+# 명세서 올리기·줄 추가·판독 줄 수정·합계 확인·확정·예외 사진 올리기는
+# 매장의 직원·사장님만 한다. 그 밖의 역할은 담당자 여부와 상관없이 막는다
+# (역할 검사 → 담당 직원 검사 순서, owner_action과 같음)
+STAFF_ROLES = ("직원", "사장님")
+
+
+def _forbidden_unless_staff(user: StoreUser):
+    return forbidden_unless_role(
+        user, *STAFF_ROLES, message="직원 또는 사장님만 할 수 있습니다"
+    )
+
+
 def _forbidden_unless_assigned(user: StoreUser, inspection: Inspection):
     """사장님은 모든 검수 건을 다룰 수 있다. 직원은 담당(처음 명세서를 올린)
     검수 건만 다룰 수 있다 (2026-11-16 멘토 데모 피드백 팀 결정).
@@ -250,6 +262,8 @@ def upload_document(
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
+    if (denied := _forbidden_unless_staff(user)) is not None:
+        return denied
     if (denied := _forbidden_unless_assigned(user, inspection)) is not None:
         return denied
     if inspection.status != INSPECTION_STATUS_UPLOAD_WAITING:
@@ -305,6 +319,8 @@ def add_line(
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
+    if (denied := _forbidden_unless_staff(user)) is not None:
+        return denied
     if (denied := _forbidden_unless_assigned(user, inspection)) is not None:
         return denied
     if inspection.status != INSPECTION_STAFF_REVIEW:
@@ -368,6 +384,8 @@ def update_line(
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
+    if (denied := _forbidden_unless_staff(user)) is not None:
+        return denied
     if (denied := _forbidden_unless_assigned(user, inspection)) is not None:
         return denied
     if inspection.status != INSPECTION_STAFF_REVIEW:
@@ -435,6 +453,8 @@ def check_summary(
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
+    if (denied := _forbidden_unless_staff(user)) is not None:
+        return denied
     if (denied := _forbidden_unless_assigned(user, inspection)) is not None:
         return denied
     if inspection.status != INSPECTION_STAFF_REVIEW:
@@ -468,6 +488,8 @@ def confirm_inspection(
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
+    if (denied := _forbidden_unless_staff(user)) is not None:
+        return denied
     if (denied := _forbidden_unless_assigned(user, inspection)) is not None:
         return denied
     if inspection.status != INSPECTION_STAFF_REVIEW:
@@ -711,6 +733,8 @@ def upload_exception_photo(
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
+    if (denied := _forbidden_unless_staff(user)) is not None:
+        return denied
     if (denied := _forbidden_unless_assigned(user, inspection)) is not None:
         return denied
     if inspection.status != INSPECTION_STAFF_REVIEW:
