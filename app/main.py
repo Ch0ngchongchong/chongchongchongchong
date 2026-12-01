@@ -17,9 +17,11 @@ from app.routers import (
     products,
     purchase_order_limits,
     purchase_orders,
+    suppliers,
 )
 from app.routers.products import error_response
 from app.schemas.product import REQUIRED_PRODUCT_FIELDS
+from app.schemas.supplier import REQUIRED_SUPPLIER_FIELDS
 
 
 @asynccontextmanager
@@ -37,6 +39,14 @@ app.include_router(purchase_order_limits.router)
 app.include_router(inspections.router)
 app.include_router(inventory.router)
 app.include_router(notifications.router)
+app.include_router(suppliers.router)
+
+
+def _required_fields(path: str) -> tuple[str, ...]:
+    # 경로마다 필수값이 다르다. 상품 name은 선택이지만 거래처 name은 필수다
+    if path.startswith("/suppliers"):
+        return REQUIRED_SUPPLIER_FIELDS
+    return REQUIRED_PRODUCT_FIELDS
 
 
 def _is_empty(error: dict) -> bool:
@@ -52,12 +62,13 @@ async def required_field_missing_handler(request: Request, exc: RequestValidatio
     HTTP 상태 코드는 API.md에 없어 ①·③과 같은 400을 쓴다 [제안].
     필수값 누락이 아닌 검증 오류(타입이 틀림 등)는 API.md에 정해진 것이 없어
     FastAPI 기본 응답(422)을 그대로 둔다."""
+    required = _required_fields(request.url.path)
     for error in exc.errors():
         loc = error.get("loc", ())
         if (
             len(loc) >= 2
             and loc[0] == "body"
-            and loc[1] in REQUIRED_PRODUCT_FIELDS
+            and loc[1] in required
             and _is_empty(error)
         ):
             return error_response(
