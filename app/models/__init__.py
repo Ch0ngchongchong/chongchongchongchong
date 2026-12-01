@@ -10,6 +10,7 @@ from app.models.purchase_order import (
     PurchaseOrderLine,
 )
 from app.models.receiving import InspectionDocument, InspectionLine, Inventory
+from app.models.supplier import Supplier
 from app.models.user import StoreUser
 
 __all__ = [
@@ -27,4 +28,5 @@ __all__ = [
     "PurchaseOrderLimit",
     "PurchaseOrderLine",
     "StoreUser",
+    "Supplier",
 ]
