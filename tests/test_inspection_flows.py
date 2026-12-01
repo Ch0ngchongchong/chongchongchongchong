@@ -115,10 +115,26 @@ def test_read_failure_notifies_uploader(client, inspection_id):
     assert client.get("/notifications?unread=true", headers=STAFF).json() == []
 
 
-def test_successful_reading_does_not_notify(client, inspection_id):
+def test_successful_reading_notifies_uploader(client, inspection_id):
     upload(client, inspection_id, MATCHING)
     assert get(client, inspection_id)["status"] == "직원 확인 대기"
-    assert client.get("/notifications", headers=STAFF).json() == []
+
+    [note] = client.get("/notifications", headers=STAFF).json()
+    assert note["inspection_id"] == inspection_id
+    assert "판독이 끝났습니다" in note["message"]
+    assert note["read_at"] is None
+    # 다른 사용자에게는 가지 않는다
+    assert client.get("/notifications", headers=OWNER).json() == []
+
+
+def test_reupload_after_failure_notifies_both(client, inspection_id):
+    upload(client, inspection_id, "흐릿함")
+    upload(client, inspection_id, MATCHING)
+    assert get(client, inspection_id)["status"] == "직원 확인 대기"
+
+    failed, done = client.get("/notifications", headers=STAFF).json()
+    assert "다시 올려" in failed["message"]
+    assert "판독이 끝났습니다" in done["message"]
 
 
 # ---------- 단위 환산 수동 입력 (US-05) ----------

@@ -444,8 +444,10 @@ def test_final_amount_over_limit_notifies_owner(client, product_id):
     assert new_notification["inspection_id"] == new_inspection_id
     assert "금액" in new_notification["message"]
     assert new_notification["read_at"] is None
-    # 직원에게는 가지 않는다 (사장님만 승인·반려할 수 있는 건이라서)
-    assert client.get("/notifications", headers=STAFF).json() == []
+    # 직원에게는 가지 않는다 (사장님만 승인·반려할 수 있는 건이라서).
+    # 직원은 판독 완료 알림만 받는다
+    staff_notifications = client.get("/notifications", headers=STAFF).json()
+    assert not any("금액" in n["message"] for n in staff_notifications)
 
 
 def test_final_amount_within_limit_does_not_need_owner_approval(client, product_id):

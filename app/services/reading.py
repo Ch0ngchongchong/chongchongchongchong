@@ -52,6 +52,9 @@ MATCH_MISSING_IN_STATEMENT = "명세서에 없음"  # 발주 줄인데 명세서
 RULE_AMOUNT_MISMATCH = "AMOUNT_MISMATCH"  # 수량 × 단가 ≠ 금액
 RULE_NUMBER_NOT_IN_OCR = "NUMBER_NOT_IN_OCR"  # OCR 글자에 없는 숫자가 판독 결과에 있음
 
+# 판독이 끝났을 때 올린 직원에게 남기는 알림 (US-03)
+READING_DONE_MESSAGE = "명세서 판독이 끝났습니다. 판독 결과를 확인해 주세요"
+
 
 def _numbers_in_text(text: str) -> set[str]:
     """OCR 글자(원문, 가리기 전)에 실제로 적힌 숫자들(쉼표 뗀 문자열).
@@ -216,6 +219,14 @@ def run_reading(inspection_id: int) -> None:
             )
         document.read_error = None
         inspection.status = INSPECTION_STAFF_REVIEW
+        # 판독 완료: 올린 직원에게 판독 결과를 확인해 달라는 알림을 남긴다 (US-03)
+        db.add(
+            Notification(
+                user_id=document.uploaded_by,
+                inspection_id=inspection_id,
+                message=READING_DONE_MESSAGE,
+            )
+        )
         db.commit()
 
 
