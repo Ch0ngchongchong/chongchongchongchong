@@ -22,7 +22,7 @@
 | — | `GET` | `/inspections/{inspection_id}/reading-logs` | 판독 로그 (토큰·비용·걸린 시간) | 없음 | 사장님만 |
 | — | `POST`/`GET` | `/inspections/{inspection_id}/exception-photos` | 예외 사진 올리기·목록 (US-06) | 없음 | 담당 직원 또는 사장님 (올리기) / 누구나 (목록) |
 | 3·5 | `GET` | `/inventory` | 상품별 현재 재고 보기 | 없음 | 누구나 |
-| — | `GET`/`POST` | `/notifications`, `/notifications/{id}/read` | 내 알림 목록·읽음 표시 (지금은 판독 실패만) | 없음 | 본인 알림만 |
+| — | `GET`/`POST` | `/notifications`, `/notifications/{id}/read` | 내 알림 목록·읽음 표시 (판독 완료·실패, 금액 한도 초과) | 없음 | 본인 알림만 |
 
 예외 건 사장 승인·반려(`approve`/`reject`/`cancel-confirmation`/`reinspect`/`close`)는 `US-06-07-inspections.md`를 본다.
 
@@ -61,7 +61,7 @@ US-01 명세와 같다.
 - **LLM은 글자를 읽지 않는다.** 글자는 OCR이 읽고, LLM은 줄을 표로 나누고(품목명·규격·수량·단위·단가·금액, 명세서 합계) 품목 후보(최대 3개, 이유 포함)를 붙이는 일만 한다
 - **LLM이 확신하지 못한 값은 추측하지 않고 비워 두고, 줄의 `uncertain_fields`에 필드 이름을 적는다** (US-03). 문서 전체 합계(`total_amount`)가 불확실하면 `null`로 둔다
 - **LLM에는 가린 텍스트와 상품 기준 정보(ID·코드·이름·규격)만 넘긴다.** 원본 사진·PDF·예외 사진은 넘기지 않는다. 담당자·연락처·사업자·주소·계좌 같은 낱말이 있는 줄은 통째로 빼고, 전화번호·사업자등록번호·이메일 모양은 `[가림]`으로 바꾼다. 지금은 서버에서 임시로 가린다 (기기 안에서 가리기는 이후에 정함, STACK.md)
-- 판독이 끝나면 판독 로그(토큰 수·비용·걸린 시간)가 남는다 (`GET .../reading-logs`). 판독에 실패하면 올린 직원에게 알림이 간다 (`GET /notifications`)
+- 판독이 끝나면 판독 로그(토큰 수·비용·걸린 시간)가 남는다 (`GET .../reading-logs`). 판독이 끝나거나 실패하면 올린 직원에게 알림이 간다 (`GET /notifications`)
 - **OCR과 정리기는 환경변수로 선택한다.**
 
   | 환경변수 | 지금 값 | 하는 일 |
@@ -349,7 +349,7 @@ file=@statement.jpg (image/jpeg)
 
 | 상황 | 검수 건 상태 | 그 밖에 |
 | --- | --- | --- |
-| 품목 줄을 1개 이상 찾음 | `직원 확인 대기` | 이전 초안 줄을 지우고 새로 만든다. `summary_checked`도 처음(`false`)으로 돌아간다. 판독 로그(성공)가 남는다 |
+| 품목 줄을 1개 이상 찾음 | `직원 확인 대기` | 이전 초안 줄을 지우고 새로 만든다. `summary_checked`도 처음(`false`)으로 돌아간다. 올린 사용자에게 판독 완료 알림(`GET /notifications`). 판독 로그(성공)가 남는다 |
 | 품목 줄을 하나도 찾지 못함, 또는 그 밖의 판독 실패 | `업로드 대기` | `read_error`에 안내. 올린 사용자에게 알림(`GET /notifications`). 판독 로그(실패)가 남는다 |
 
 ---
