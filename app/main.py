@@ -22,12 +22,15 @@ from app.routers import (
 from app.routers.products import error_response
 from app.schemas.product import REQUIRED_PRODUCT_FIELDS
 from app.schemas.supplier import REQUIRED_SUPPLIER_FIELDS
+from app.services.ocr import check_ocr_setup
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # 테이블 생성: 오늘은 create_all()로 단순화 (Alembic 도입 여부는 팀 확인 필요)
     Base.metadata.create_all(bind=engine)
+    # OCR 프로그램이 없거나 demo 엔진이면 시작할 때 로그로 알린다
+    check_ocr_setup()
     yield
 
 
