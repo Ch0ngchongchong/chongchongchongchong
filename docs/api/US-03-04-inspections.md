@@ -68,12 +68,13 @@ US-01 명세와 같다.
   | --- | --- | --- |
   | `OCR_ENGINE` | `local` (기본) | 서버의 Tesseract(한국어·영어)로 사진을 읽는다. 글자 층이 있는 PDF는 `pdftotext`로 글자를 꺼내고, 없으면 페이지를 이미지로 바꿔 읽는다. HEIC 사진은 PNG로 바꾸고, 휴대폰 사진의 회전(EXIF) 정보대로 바로 세워서 읽는다. 원본은 외부로 보내지 않는다. 서버에 OCR 프로그램이 없으면 판독 실패(`업로드 대기`, `read_error`: "서버에 OCR 프로그램이 설치되어 있지 않습니다…")가 된다 |
   | | `demo` | 테스트·리허설에서 직접 지정할 때, 그리고 `OCR_ENGINE`을 정하지 않은 Vercel 배포(Vercel이 `VERCEL` 환경변수를 넣어 줌)에서 쓴다. Vercel에는 Tesseract를 설치할 수 없어서다. 사진·PDF를 읽지 않고 시드 값으로 만든 가상 명세서 텍스트를 돌려준다. 테스트(`tests/conftest.py`)는 이 값으로 고정한다 |
-  | `STRUCTURER` | `rule` (기본) | LLM 대신 정규식으로 `품목명 수량단위 × 단가원 = 금액원` 줄과 `합계 N원` 줄을 나눈다. 불확실한 값은 만들지 않고, 토큰·비용은 `null`이다 |
+  | `STRUCTURER` | `openai` (`OPENAI_API_KEY`가 있을 때 기본) | OpenAI(구조화 출력)가 서식 정리와 품목 후보를 모두 맡는다. 후보 `score`는 LLM이 준 확신도(0~1)이고 `reason`은 LLM이 쓴 이유다. 서버는 매장 상품 목록에 있는 코드만 남긴다. LLM이 고른 후보가 하나도 남지 않으면 코드·상품명이 정확히 같은 상품만 붙이고, 글자 유사도 후보는 만들지 않는다 |
+  | | `rule` (키가 없을 때 기본) | LLM 대신 정규식으로 `품목명 수량단위 × 단가원 = 금액원` 줄과 `합계 N원` 줄을 나누고, 품목 후보는 글자 유사도로 고른다. 불확실한 값은 만들지 않고, 토큰·비용은 `null`이다. 이 값으로 시작하면 경고 로그를 남긴다. 테스트(`tests/conftest.py`)는 이 값으로 고정한다 |
   | `ALLOW_TEXT_UPLOAD` | 없음 (기본) | `1`이면 명세서로 `text/plain`도 받는다 (데모 리허설·테스트용). 기본은 사진·PDF만 |
 
   두 OCR 엔진 모두 `text/plain` 파일은 그 내용을 그대로 쓴다. `local` 엔진에 필요한 프로그램과 배포 방법은 `US-06-07-inspections.md`를 본다.
 
-  `STRUCTURER=openai`일 때 OpenAI 및 로컬 OCR 설정(`OPENAI_API_KEY`·`OPENAI_MODEL`·비용 추정 환경변수)은 `US-06-07-inspections.md`를 본다.
+  `STRUCTURER`를 정하지 않으면 `OPENAI_API_KEY`가 있을 때 `openai`, 없을 때 `rule`을 쓴다. 직접 정하면 그 값이 이긴다. `openai`일 때 OpenAI 및 로컬 OCR 설정(`OPENAI_API_KEY`·`OPENAI_MODEL`·비용 추정 환경변수)은 `US-06-07-inspections.md`를 본다.
 
 ### 검수 건 필드 (응답)
 
