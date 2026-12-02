@@ -5,6 +5,9 @@
 #
 # 빌드: docker build -t ddakjaego-backend .
 # 실행: docker run -p 8000:8000 -e DATABASE_URL=... -e JWT_SECRET=... ddakjaego-backend
+# 판독 워커: docker run -e DATABASE_URL=... ddakjaego-backend python -m app.worker
+#   (API 서버를 READING_WORKER=external로 띄웠을 때. Vercel API + 이 워커 조합이면
+#    업로드는 Vercel이 받고 OCR+LLM 판독은 실행 시간 제한 없이 이 워커가 한다)
 FROM python:3.12-slim
 
 RUN apt-get update \

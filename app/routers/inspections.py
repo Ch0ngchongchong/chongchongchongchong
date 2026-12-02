@@ -4,8 +4,10 @@
 #
 #   1  GET  /inspections                      업로드 대기 건 찾기
 #   2  POST /inspections/{id}/document        명세서 올리기: 업로드 대기 → 판독 중
-#   3  (백그라운드) 판독                         판독 중 → 직원 확인 대기
-#                                               (실패 시 업로드 대기)
+#                                               + 판독 대기열에 작업 넣기
+#   3  (대기열) 판독                             판독 중 → 직원 확인 대기
+#                                               (실패 시 업로드 대기), 결과 알림
+#      누가 대기열을 꺼내는지는 READING_WORKER (app/services/reading_queue.py)
 #      GET  /inspections/{id}                 화면이 폴링으로 상태·초안을 다시 확인
 #   4  PATCH /inspections/{id}/lines/{line_id} (필요할 때) 후보 고르기·수량 고치기
 #      POST /inspections/{id}/confirm         직원 확정
@@ -46,11 +48,11 @@ from app.schemas.inspection import (
     InspectionOut,
     ReasonInput,
 )
+from app.services import reading_queue
 from app.services.reading import (
     apply_stock,
     evaluate,
     latest_document,
-    run_reading,
 )
 
 router = APIRouter(prefix="/inspections", tags=["inspections"])
@@ -258,7 +260,7 @@ def upload_document(
     db: Session = Depends(get_db),
 ):
     """명세서 사진·PDF를 올린다: `업로드 대기` → `판독 중` (데모 2단계, US-03).
-    판독은 응답 뒤 백그라운드에서 돈다."""
+    판독은 하지 않고 판독 대기열에 작업만 넣는다. 화면은 폴링으로 결과를 본다."""
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
@@ -298,10 +300,14 @@ def upload_document(
     if inspection.assigned_employee_id is None and user.role == "직원":
         inspection.assigned_employee_id = user.id
     inspection.status = INSPECTION_READING
+    # 상태 변경과 같은 트랜잭션에서 넣어, `판독 중`인데 작업이 없는 건을 만들지 않는다
+    reading_queue.enqueue(db, inspection.id, document.id)
     db.commit()
     db.refresh(inspection)
 
-    background_tasks.add_task(run_reading, inspection.id)
+    if reading_queue.worker_mode() == reading_queue.READING_WORKER_INLINE:
+        # 워커를 따로 띄우지 않는 설정: 이 서버가 응답 뒤 대기열을 비운다
+        background_tasks.add_task(reading_queue.drain)
     return _to_out(db, inspection)
 
 
