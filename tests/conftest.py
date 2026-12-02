@@ -24,6 +24,11 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["JWT_SECRET"] = "test-secret-do-not-use-in-prod-32bytes+"
 os.environ.pop("ALLOW_X_USER_ID_HEADER", None)
 
+# 운영 기본 OCR은 Tesseract(`local`)지만, 테스트는 가짜 사진 바이트를 올리고
+# 가상 명세서로 흐름을 확인하므로 데모 엔진으로 고정한다.
+# 실제 OCR 동작은 tests/test_ocr.py에서 따로 확인한다.
+os.environ["OCR_ENGINE"] = "demo"
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.db import Base, SessionLocal, engine  # noqa: E402
