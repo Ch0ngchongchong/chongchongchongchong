@@ -24,6 +24,7 @@ from app.schemas.product import REQUIRED_PRODUCT_FIELDS
 from app.schemas.supplier import REQUIRED_SUPPLIER_FIELDS
 from app.services.ocr import check_ocr_setup
 from app.services.reading_queue import check_reading_worker_setup
+from app.services.structurer import check_structurer_setup
 
 
 @asynccontextmanager
@@ -32,6 +33,8 @@ async def lifespan(_: FastAPI):
     Base.metadata.create_all(bind=engine)
     # OCR 프로그램이 없거나 demo 엔진이면 시작할 때 로그로 알린다
     check_ocr_setup()
+    # LLM 없이 규칙 방식으로 돌거나 OpenAI 키가 없으면 시작할 때 로그로 알린다
+    check_structurer_setup()
     # READING_WORKER 값이 틀리면 시작할 때 멈춘다 (판독 대기열)
     check_reading_worker_setup()
     yield

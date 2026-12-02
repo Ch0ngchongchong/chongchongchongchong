@@ -29,6 +29,11 @@ os.environ.pop("ALLOW_X_USER_ID_HEADER", None)
 # 실제 OCR 동작은 tests/test_ocr.py에서 따로 확인한다.
 os.environ["OCR_ENGINE"] = "demo"
 
+# 정리기는 OPENAI_API_KEY가 있으면 기본으로 `openai`가 된다. 개발 PC에 키가 있어도
+# 테스트가 실제 OpenAI를 부르지 않게 `rule`로 고정한다. LLM 경로는 테스트마다
+# STRUCTURER=openai와 가짜 OpenAI 클라이언트로 확인한다 (test_us03_reading.py).
+os.environ["STRUCTURER"] = "rule"
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.db import Base, SessionLocal, engine  # noqa: E402
