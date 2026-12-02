@@ -45,6 +45,7 @@ def statement_image():
 def test_default_engine_is_tesseract(monkeypatch, structurer):
     # OCR_ENGINE을 주지 않으면 정리기 종류와 상관없이 실제 OCR(Tesseract)을 쓴다
     monkeypatch.delenv("OCR_ENGINE", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
     if structurer is None:
         monkeypatch.delenv("STRUCTURER", raising=False)
     else:
@@ -55,6 +56,19 @@ def test_default_engine_is_tesseract(monkeypatch, structurer):
 def test_demo_engine_only_when_set(monkeypatch):
     monkeypatch.setenv("OCR_ENGINE", "demo")
     assert isinstance(get_ocr_engine(), DemoOcr)
+
+
+def test_vercel_defaults_to_demo(monkeypatch):
+    # Vercel에는 Tesseract를 설치할 수 없어, 따로 정하지 않으면 데모만 유지한다
+    monkeypatch.delenv("OCR_ENGINE", raising=False)
+    monkeypatch.setenv("VERCEL", "1")
+    assert isinstance(get_ocr_engine(), DemoOcr)
+
+
+def test_ocr_engine_setting_wins_on_vercel(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("OCR_ENGINE", "local")
+    assert isinstance(get_ocr_engine(), LocalOcr)
 
 
 def test_unknown_engine_is_rejected(monkeypatch):
@@ -165,6 +179,7 @@ def test_photo_is_not_replaced_with_demo_text_by_default(
     # `업로드 대기`에 돌아간다
     # (예전 기본값 demo는 가상 명세서로 `직원 확인 대기`가 됐다)
     monkeypatch.delenv("OCR_ENGINE", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
     monkeypatch.setattr(ocr.shutil, "which", lambda _: None)
 
     response = client.post(

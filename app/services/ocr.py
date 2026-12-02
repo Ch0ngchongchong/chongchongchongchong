@@ -14,6 +14,9 @@
 #    pdftotext·pdftoppm이 있어야 한다 (Dockerfile 참고)
 #  - `demo`: 사진·PDF를 읽지 않고 가상 명세서 텍스트를 돌려준다. 테스트·리허설에서
 #    직접 지정할 때만 쓴다
+#  - OCR_ENGINE이 없고 Vercel에서 돌 때(Vercel이 넣어 주는 VERCEL 환경변수가 있을 때)는
+#    `demo`를 쓴다. Vercel(서버리스)에는 Tesseract를 설치할 수 없어서, 실제 판독용
+#    컨테이너 호스팅을 정하기 전까지 Vercel 배포는 데모만 유지한다 (2026-12-02)
 # 두 엔진 모두 text/plain 파일은 그 내용을 그대로 쓴다 (테스트·리허설용).
 
 import logging
@@ -77,7 +80,12 @@ class DemoOcr:
 
 
 def _engine_name() -> str:
-    return os.environ.get("OCR_ENGINE", DEFAULT_OCR_ENGINE)
+    name = os.environ.get("OCR_ENGINE")
+    if name:
+        return name
+    if os.environ.get("VERCEL"):
+        return "demo"
+    return DEFAULT_OCR_ENGINE
 
 
 def get_ocr_engine() -> OcrEngine:
@@ -107,8 +115,8 @@ def check_ocr_setup() -> None:
     name = _engine_name()
     if name == "demo":
         logger.warning(
-            "OCR_ENGINE=demo: 사진·PDF를 읽지 않고 가상 명세서를 돌려줍니다. "
-            "테스트·리허설에서만 쓰세요"
+            "OCR 엔진 demo: 사진·PDF를 읽지 않고 가상 명세서를 돌려줍니다. "
+            "테스트·리허설·Vercel 데모에서만 쓰세요"
         )
     elif name == "local":
         missing = missing_ocr_programs()
