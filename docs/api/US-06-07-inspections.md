@@ -6,7 +6,7 @@
 
 패키지 설치 후 환경변수 `STRUCTURER=openai`, `OPENAI_API_KEY`를 설정한다. 기본 모델은 `gpt-4o-mini`이며 `OPENAI_MODEL`로 바꿀 수 있다. `OCR_ENGINE` 기본값은 정리기 종류와 상관없이 `local`(Tesseract)이며, 서버에 Tesseract와 한국어·영어 언어 데이터(`kor`, `eng`), PDF용 Poppler(`pdftotext`, `pdftoppm`)가 필요하다. 사진 원본은 외부에 전송하지 않고 서버에서 OCR을 수행한다. `OCR_ENGINE=demo`는 가상 명세서를 반환하므로 테스트에만 쓴다.
 
-OCR 프로그램은 저장소의 `Dockerfile`에 함께 설치되어 있다 (`docker build -t ddakjaego-backend .`). Vercel 같은 서버리스 환경에는 이 프로그램을 설치할 수 없어 사진·PDF 판독이 실패하므로, 실제 판독이 필요한 배포는 이 이미지를 컨테이너 호스팅에 올린다. 앱이 시작할 때 프로그램이 없거나 `demo` 엔진이면 경고 로그를 남긴다. 로컬 Mac에서 직접 돌릴 때는 `brew install tesseract tesseract-lang poppler`로 설치한다.
+OCR 프로그램은 저장소의 `Dockerfile`에 함께 설치되어 있다 (`docker build -t ddakjaego-backend .`). Vercel 같은 서버리스 환경에는 이 프로그램을 설치할 수 없다. 그래서 `OCR_ENGINE`을 정하지 않은 Vercel 배포는 자동으로 `demo`(가상 명세서)로 동작하고, 실제 판독이 필요한 배포는 이 이미지를 컨테이너 호스팅에 올린다. 앱이 시작할 때 프로그램이 없거나 `demo` 엔진이면 경고 로그를 남긴다. 로컬 Mac에서 직접 돌릴 때는 `brew install tesseract tesseract-lang poppler`로 설치한다.
 
 OCR 결과는 서버의 규칙 기반 마스킹을 거친 뒤 OpenAI Responses API로 전송된다. 이 마스킹은 모든 개인정보를 보장해 제거하지는 못하므로 실제 데이터 사용 전 검증과 개선이 필요하다. 호출은 `store=false`로 설정한다. 토큰 수는 OpenAI 사용량에서 기록한다. 선택적으로 `OPENAI_INPUT_USD_PER_MILLION`과 `OPENAI_OUTPUT_USD_PER_MILLION`을 둘 다 설정하면 비용 추정치를 USD로 기록한다 (`GET .../reading-logs`의 `cost`). 캐시·요금제 차이 등을 반영하지 않은 추정치이며 미설정 시 `null`이다. API 키는 코드나 Git에 저장하지 말고 실행 환경의 비밀값으로 설정한다.
 
