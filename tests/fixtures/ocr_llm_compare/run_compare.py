@@ -5,6 +5,7 @@
 서버 코드는 고치지 않는다.
 
 --text ocr  : 실제 OCR(Tesseract)로 읽은 글자를 쓴다 (서버와 같음)
+--structurer rule-table : 표 양식도 읽는 실험 전용 규칙 방식 (table_rule.py)
 --text html : OCR을 거치지 않고 HTML 원본에서 꺼낸 글자를 쓴다.
               OCR 오류를 빼고 '정리 단계(규칙 vs LLM)'만 비교하려는 조건이다
 
@@ -13,6 +14,8 @@
   OPENAI_API_KEY=... python tests/fixtures/ocr_llm_compare/run_compare.py \
       --structurer openai --text html
   --out <폴더>: 명세서마다 읽은 글자·가린 글자·초안 JSON을 저장한다 (원인 찾기용)
+               openai는 서버가 값을 비우기 전의 LLM 응답(*.llm.json)도 저장한다
+               (합계·uncertain_fields 확인, 이슈 #39)
 """
 
 import argparse
@@ -132,16 +135,45 @@ def ox(ok):
     return "O" if ok else "X"
 
 
+def record_llm_output(structurer):
+    """OpenAIStructurer의 OpenAI 호출을 감싸, 서버가 uncertain_fields로 값을
+    비우기 전의 구조화 응답을 남긴다. 서버 코드는 고치지 않는다 (이슈 #39)."""
+    responses = getattr(getattr(structurer, "client", None), "responses", None)
+    if responses is None:
+        return None
+    seen = {}
+    parse = responses.parse
+
+    def recording_parse(*args, **kwargs):
+        response = parse(*args, **kwargs)
+        parsed = response.output_parsed
+        seen["output"] = None if parsed is None else parsed.model_dump()
+        return response
+
+    responses.parse = recording_parse
+    return seen
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--structurer", choices=["rule", "openai"], required=True)
+    parser.add_argument(
+        "--structurer", choices=["rule", "rule-table", "openai"], required=True
+    )
     parser.add_argument("--text", choices=["ocr", "html"], default="ocr")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
-    os.environ["STRUCTURER"] = args.structurer
-    from app.services.structurer import get_structurer
+    if args.structurer == "rule-table":
+        # 실험 전용 규칙 방식 (표 양식도 읽음, 이슈 #36)
+        sys.path.insert(0, str(HERE))
+        from table_rule import TableRuleStructurer
 
-    structurer = get_structurer()
+        structurer = TableRuleStructurer()
+    else:
+        os.environ["STRUCTURER"] = args.structurer
+        from app.services.structurer import get_structurer
+
+        structurer = get_structurer()
+    llm_output = record_llm_output(structurer)
     refs, code_of = load_products()
     ocr = LocalOcr()
 
@@ -206,6 +238,12 @@ def main():
                     indent=2,
                 )
             )
+            if llm_output is not None:
+                (args.out / f"{stem}.llm.json").write_text(
+                    json.dumps(
+                        llm_output.pop("output", None), ensure_ascii=False, indent=2
+                    )
+                )
 
     n, docs = totals["lines"], len(rows)
     head = ["명세서", "읽은 줄/정답 줄", "행 누락", "남는 줄", *LABELS]
