@@ -129,8 +129,23 @@ PR #28·#38이 `structurer.py` 구조를 바꿔(`structure()`가 줄 목록만 �
 - 품목·수량·금액 수치는 3차와 같다 (가리기 변경은 품목 줄에 영향 없음)
 - **LLM 방식은 다시 돌리지 못했다 (OPENAI_API_KEY 없음).** 합계 0/5(#39) 원인을 보려고 `--out`에 서버가 값을 비우기 전 LLM 응답(`*.llm.json`)도 저장하게 했다. 키 없이 가짜 응답으로 본 결과, 서버 코드는 LLM이 `total_amount`에 값을 주고 문서 `uncertain_fields`가 비어 있으면 합계를 그대로 남긴다. 그래서 0/5는 **LLM이 합계를 null로 주거나, 값을 주면서 `uncertain_fields`에 `total_amount`를 같이 적은 것** 중 하나로 좁혀진다 [추정, `*.llm.json`으로 확인 필요]. HTML 03번 수량·단위 0/3도 같은 방식(줄 `uncertain_fields`에 `quantity`·`unit`을 적어 서버가 비움)인지 `*.draft.json`의 `uncertain_fields`로 확인한다
 
+## 5차 — 합계 0/5 원인 확인과 수정 (2026-12-07, 이슈 #39)
+`--out`으로 저장한 LLM 원 응답(`*.llm.json`)을 보니, **LLM은 합계를 5/5 모두 맞게 읽고도 매번 문서 `uncertain_fields`에 `total_amount`를 같이 적었다.** 서버는 `uncertain_fields`에 있는 필드를 null로 바꾸므로 합계가 늘 비었다. 프롬프트의 "불확실하거나 없으면 null로 두고 'total_amount'를 문서 전체 uncertain_fields에 적으세요"를 `gpt-4o-mini`가 조건 없이 따른 것으로 본다.
+
+- 문구를 "값을 채운 필드는 적지 마세요"로 고쳐 봤지만 그대로였다 (HTML 3회 합계 0/5·1/5·0/5)
+- **`'total_amount'`를 uncertain_fields에 적으라는 지시를 빼고 "없거나 확실히 읽을 수 없으면 null"만 남겼다.** 서버는 그 표시를 값을 비우는 데만 쓰므로, LLM이 null을 주면 결과는 같다
+
+| 조건 (`gpt-4o-mini`) | 수정 전 합계 | 수정 뒤 합계 (실행별) | `uncertain_fields`에 `total_amount` |
+| --- | --- | --- | --- |
+| HTML 글자 + LLM | 0/5 | 5/5 · 5/5 · 5/5 | 25건 중 0건 (수정 전 5건 중 5건) |
+| OCR 글자 + LLM | 0/5 | 4/5 · 4/5 | |
+
+- OCR 01번 1건은 OCR이 `211,400원`을 `21,4002`로 읽은 탓이다 (LLM은 21400). 이런 경우는 서버의 '줄 금액 합 ≠ 합계' 검사가 잡는다
+- 3차에 본 HTML 03번 수량·단위 0/3은 이번 실행들에서는 다시 나오지 않았다 (수정 전 실행에서도 3/3)
+- 같은 실행에서 작성일은 형식이 원문대로(`2026.11.19`, `2026/11/21`) 와서 2~4/5다. 프롬프트에 날짜 형식이 없기 때문으로 [추정]하며, 이번 수정 범위 밖이다
+
 ## 아직 안 한 것
-- LLM 방식 다시 실행: `run_compare.py --structurer openai --text html --out <폴더>` 뒤 `*.llm.json`의 `total_amount`·`uncertain_fields` 확인 (#39, 개발자1과 같이)
+- LLM 작성일 형식 맞추기 (`YYYY-MM-DD`로 돌려받기) — 서버 영역이라 팀이 정한다
 - 비용 단가 환경변수를 주고 건당 비용 계산
 - 표본을 보지 않고 만든 새 양식 명세서로 표 규칙 vs LLM 다시 비교 (표 규칙이 표본에 맞춰졌을 가능성 확인)
 - OCR 추가 개선(이미지 전처리·다른 OCR 엔진) — 서버 영역이라 팀이 정한다
