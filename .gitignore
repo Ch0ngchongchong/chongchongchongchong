@@ -1,2 +1,11 @@
 uploads/
 __pycache__/
+
+# 개인 문서(이력서 등)가 git add -A로 올라가지 않게 막는다
+*.pdf
+
+# 로컬 환경/IDE/빌드 산출물
+.venv/
+.idea/
+.DS_Store
+*.egg-info/
