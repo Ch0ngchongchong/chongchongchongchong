@@ -14,6 +14,8 @@
   OPENAI_API_KEY=... python tests/fixtures/ocr_llm_compare/run_compare.py \
       --structurer openai --text html
   --out <폴더>: 명세서마다 읽은 글자·가린 글자·초안 JSON을 저장한다 (원인 찾기용)
+               openai는 서버가 값을 비우기 전의 LLM 응답(*.llm.json)도 저장한다
+               (합계·uncertain_fields 확인, 이슈 #39)
 """
 
 import argparse
@@ -133,6 +135,25 @@ def ox(ok):
     return "O" if ok else "X"
 
 
+def record_llm_output(structurer):
+    """OpenAIStructurer의 OpenAI 호출을 감싸, 서버가 uncertain_fields로 값을
+    비우기 전의 구조화 응답을 남긴다. 서버 코드는 고치지 않는다 (이슈 #39)."""
+    responses = getattr(getattr(structurer, "client", None), "responses", None)
+    if responses is None:
+        return None
+    seen = {}
+    parse = responses.parse
+
+    def recording_parse(*args, **kwargs):
+        response = parse(*args, **kwargs)
+        parsed = response.output_parsed
+        seen["output"] = None if parsed is None else parsed.model_dump()
+        return response
+
+    responses.parse = recording_parse
+    return seen
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -152,6 +173,7 @@ def main():
         from app.services.structurer import get_structurer
 
         structurer = get_structurer()
+    llm_output = record_llm_output(structurer)
     refs, code_of = load_products()
     ocr = LocalOcr()
 
@@ -216,6 +238,12 @@ def main():
                     indent=2,
                 )
             )
+            if llm_output is not None:
+                (args.out / f"{stem}.llm.json").write_text(
+                    json.dumps(
+                        llm_output.pop("output", None), ensure_ascii=False, indent=2
+                    )
+                )
 
     n, docs = totals["lines"], len(rows)
     head = ["명세서", "읽은 줄/정답 줄", "행 누락", "남는 줄", *LABELS]
