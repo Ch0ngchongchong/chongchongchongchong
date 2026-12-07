@@ -22,7 +22,7 @@
 | — | `GET` | `/inspections/{inspection_id}/reading-logs` | 판독 로그 (토큰·비용·걸린 시간) | 없음 | 사장님만 |
 | — | `POST`/`GET` | `/inspections/{inspection_id}/exception-photos` | 예외 사진 올리기·목록 (US-06) | 없음 | 담당 직원 또는 사장님 (올리기) / 누구나 (목록) |
 | 3·5 | `GET` | `/inventory` | 상품별 현재 재고 보기 | 없음 | 누구나 |
-| — | `GET`/`POST` | `/notifications`, `/notifications/{id}/read` | 내 알림 목록·읽음 표시 (지금은 판독 실패만) | 없음 | 본인 알림만 |
+| — | `GET`/`POST` | `/notifications`, `/notifications/{id}/read` | 내 알림 목록·읽음 표시 (판독 완료·실패, 금액 한도 초과) | 없음 | 본인 알림만 |
 
 예외 건 사장 승인·반려(`approve`/`reject`/`cancel-confirmation`/`reinspect`/`close`)는 `US-06-07-inspections.md`를 본다.
 
@@ -60,17 +60,37 @@ US-01 명세와 같다.
 
 - **LLM은 글자를 읽지 않는다.** 글자는 OCR이 읽고, LLM은 줄을 표로 나누고(품목명·규격·수량·단위·단가·금액, 명세서 합계) 품목 후보(최대 3개, 이유 포함)를 붙이는 일만 한다
 - **LLM이 확신하지 못한 값은 추측하지 않고 비워 두고, 줄의 `uncertain_fields`에 필드 이름을 적는다** (US-03). 문서 전체 합계(`total_amount`)가 불확실하면 `null`로 둔다
-- **LLM에는 가린 텍스트와 상품 기준 정보(ID·코드·이름·규격)만 넘긴다.** 원본 사진·PDF·예외 사진은 넘기지 않는다. 담당자·연락처·사업자·주소·계좌 같은 낱말이 있는 줄은 통째로 빼고, 전화번호·사업자등록번호·이메일 모양은 `[가림]`으로 바꾼다. 지금은 서버에서 임시로 가린다 (기기 안에서 가리기는 이후에 정함, STACK.md)
-- 판독이 끝나면 판독 로그(토큰 수·비용·걸린 시간)가 남는다 (`GET .../reading-logs`). 판독에 실패하면 올린 직원에게 알림이 간다 (`GET /notifications`)
+- **LLM에는 가린 텍스트와 상품 기준 정보(ID·코드·이름·규격)만 넘긴다.** 원본 사진·PDF·예외 사진은 넘기지 않는다. 담당·대표·사업자·등록번호·주소·연락처·전화·팩스·이메일·계좌·입금·예금주·문의 같은 낱말이 있는 줄은 빼고(같은 줄에 `·`·`|`로 나뉜 날짜 조각은 남긴다 — 예: `발행일 2026-11-17 · 사업자등록번호 …` → `발행일 2026-11-17`), 전화번호·대표번호·사업자등록번호·주민/법인등록번호·이메일 모양은 `[가림]`으로 바꾼다 (`app/services/masking.py`, `tests/test_masking.py`). **가리는 곳은 서버다** (2026-12-02 결정, STACK.md): OCR을 서버에서 하므로 기기 안에서는 글자를 가릴 수 없고, 외부로 나가는 것은 LLM에 보내는 가린 글자뿐이다
+- 판독이 끝나면 판독 로그(토큰 수·비용·걸린 시간)가 남는다 (`GET .../reading-logs`). 판독이 끝나거나 실패하면 올린 직원에게 알림이 간다 (`GET /notifications`)
 - **OCR과 정리기는 환경변수로 선택한다.**
 
   | 환경변수 | 지금 값 | 하는 일 |
   | --- | --- | --- |
-  | `OCR_ENGINE` | `demo` (기본) | `text/plain` 파일은 그 내용을 그대로 쓴다. **사진·PDF는 실제로 읽지 않고, 시드 값으로 만든 가상 명세서 텍스트를 돌려준다** |
-  | `STRUCTURER` | `rule` (기본) | LLM 대신 정규식으로 `품목명 수량단위 × 단가원 = 금액원` 줄과 `합계 N원` 줄을 나눈다. 불확실한 값은 만들지 않고, 토큰·비용은 `null`이다 |
+  | `OCR_ENGINE` | `local` (기본) | 서버의 Tesseract(한국어·영어)로 사진을 읽는다. 글자 층이 있는 PDF는 `pdftotext`로 글자를 꺼내고, 없으면 페이지를 이미지로 바꿔 읽는다. HEIC 사진은 PNG로 바꾸고, 휴대폰 사진의 회전(EXIF) 정보대로 바로 세워서 읽는다. 원본은 외부로 보내지 않는다. 서버에 OCR 프로그램이 없으면 판독 실패(`업로드 대기`, `read_error`: "서버에 OCR 프로그램이 설치되어 있지 않습니다…")가 된다 |
+  | | `demo` | 테스트·리허설에서 직접 지정할 때, 그리고 `OCR_ENGINE`을 정하지 않은 Vercel 배포(Vercel이 `VERCEL` 환경변수를 넣어 줌)에서 쓴다. Vercel에는 Tesseract를 설치할 수 없어서다. 사진·PDF를 읽지 않고 시드 값으로 만든 가상 명세서 텍스트를 돌려준다. 테스트(`tests/conftest.py`)는 이 값으로 고정한다 |
+  | `STRUCTURER` | `openai` (`OPENAI_API_KEY`가 있을 때 기본) | OpenAI(구조화 출력)가 서식 정리와 품목 후보를 모두 맡는다. 후보 `score`는 LLM이 준 확신도(0~1)이고 `reason`은 LLM이 쓴 이유다. 서버는 매장 상품 목록에 있는 코드만 남긴다. LLM이 고른 후보가 하나도 남지 않으면 코드·상품명이 정확히 같은 상품만 붙이고, 글자 유사도 후보는 만들지 않는다 |
+  | | `rule` (키가 없을 때 기본) | LLM 대신 정규식으로 `품목명 수량단위 × 단가원 = 금액원` 줄과 `합계 N원` 줄을 나누고, 품목 후보는 글자 유사도로 고른다. 불확실한 값은 만들지 않고, 토큰·비용은 `null`이다. 이 값으로 시작하면 경고 로그를 남긴다. 테스트(`tests/conftest.py`)는 이 값으로 고정한다 |
   | `ALLOW_TEXT_UPLOAD` | 없음 (기본) | `1`이면 명세서로 `text/plain`도 받는다 (데모 리허설·테스트용). 기본은 사진·PDF만 |
+  | `READING_WORKER` | `inline` (기본) | 판독 대기열을 업로드한 API 서버가 응답을 보낸 뒤 비운다. 워커를 따로 띄우지 않는 로컬·데모용 |
+  | | `external` | API 서버는 대기열에 넣기만 하고, 별도 워커(`python -m app.worker`)가 꺼내 판독한다. Vercel처럼 요청 실행 시간 제한이 있는 곳에 쓴다 (아래 "판독 대기열") |
 
-  `STRUCTURER=openai`일 때 OpenAI 및 로컬 OCR 설정(`OPENAI_API_KEY`·`OPENAI_MODEL`·비용 추정 환경변수)은 `US-06-07-inspections.md`를 본다.
+- **판독 대기열** (미팅1 피드백 11: 업로드 → 대기열 → 판독 → 결과 알림)
+
+  ```
+  POST .../document ─넣기─▶ reading_jobs(대기) ─워커가 꺼냄─▶ 판독(OCR+정리) ─▶ 검수 건 상태 + 알림
+  ```
+
+  - 대기열은 PostgreSQL 표(`reading_jobs`)다. 큐 서버(Redis 등)를 늘리지 않으려고 이미 쓰는 DB를 쓴다. 작업은 검수 건을 `판독 중`으로 바꾸는 같은 트랜잭션에서 넣는다
+  - 워커는 `SELECT ... FOR UPDATE SKIP LOCKED`로 가장 오래된 작업을 꺼낸다. API 서버·워커가 여럿이어도 같은 작업을 두 번 판독하지 않는다
+  - 작업 상태(`대기`/`처리 중`/`완료`/`실패`)는 서버 내부 기록이고, 화면에 보이는 상태는 지금처럼 검수 건 상태다. 응답 모양은 바뀌지 않았다
+  - `처리 중`인 작업이 10분 `[제안]` 넘게 끝나지 않으면 워커가 죽은 것으로 보고 다시 꺼낸다. 판독 결과는 한 번에 저장하므로 반쯤 저장된 결과는 남지 않는다
+  - 예상하지 못한 오류(DB 연결 끊김 등)는 다시 시도하고, 3번 `[제안]` 해도 끝내지 못하면 판독 실패와 똑같이 `업로드 대기`로 돌리고 다시 올려 달라는 알림을 남긴다. OCR·정리 실패는 다시 시도하지 않는다(지금과 같이 바로 판독 실패)
+  - **Vercel에서 실제 판독을 하려면**: Vercel에는 `READING_WORKER=external`을 두고, 같은 `DATABASE_URL`로 `Dockerfile` 이미지를 컨테이너 호스팅에 올려 워커를 띄운다 (`docker run -e DATABASE_URL=... ddakjaego-backend python -m app.worker`). 업로드 요청은 파일 저장과 작업 넣기만 하므로 Vercel 실행 시간 제한에 걸리지 않고, OCR+LLM은 실행 시간 제한이 없는 워커에서 돈다. 워커가 없으면 검수 건이 `판독 중`에 머문다
+  - 워커 실행: `python -m app.worker` (계속 확인, `READING_WORKER_POLL_SECONDS` 기본 2초) / `python -m app.worker --once` (쌓인 작업만 처리하고 끝냄)
+
+  두 OCR 엔진 모두 `text/plain` 파일은 그 내용을 그대로 쓴다. `local` 엔진에 필요한 프로그램과 배포 방법은 `US-06-07-inspections.md`를 본다.
+
+  `STRUCTURER`를 정하지 않으면 `OPENAI_API_KEY`가 있을 때 `openai`, 없을 때 `rule`을 쓴다. 직접 정하면 그 값이 이긴다. `openai`일 때 OpenAI 및 로컬 OCR 설정(`OPENAI_API_KEY`·`OPENAI_MODEL`·비용 추정 환경변수)은 `US-06-07-inspections.md`를 본다.
 
 ### 검수 건 필드 (응답)
 
@@ -311,7 +331,7 @@ X-User-Id: 2
 
 ## 3. 명세서 업로드 — `POST /inspections/{inspection_id}/document`
 
-직원이 거래명세서 사진이나 PDF를 올린다 (데모 2단계, US-03). 응답은 바로 `판독 중`으로 오고, 판독은 응답을 보낸 뒤 서버가 따로 돌린다. 결과는 2번 API로 확인한다.
+직원이 거래명세서 사진이나 PDF를 올린다 (데모 2단계, US-03). 응답은 바로 `판독 중`으로 오고, 서버는 판독 대기열에 작업을 넣기만 한다. 판독은 대기열에서 꺼내 따로 돌린다(`READING_WORKER`). 결과는 2번 API로 확인한다.
 
 - `업로드 대기`에서만 올릴 수 있다. 판독에 실패해 `업로드 대기`로 돌아온 건은 다시 올릴 수 있다
 - 처음 올린 직원이 그 건의 담당 직원이 된다 (사장님이 올리면 담당자는 그대로 비어 있다)
@@ -336,8 +356,10 @@ file=@statement.jpg (image/jpeg)
 
 | 상황 | 상태 코드 | `error.code` | `error.message` |
 | --- | --- | --- | --- |
-| `업로드 대기`가 아님 (예: 이미 올려서 `직원 확인 대기`) | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(직원 확인 대기)에서는 할 수 없습니다 |
+| 검수 건이 없거나 다른 매장 검수 건 | `404` | `INSPECTION_NOT_FOUND` | 입고 검수 건을 찾을 수 없습니다 |
+| 직원·사장님이 아닌 역할 (담당 여부와 상관없이) | `403` | `FORBIDDEN_ROLE` | 직원 또는 사장님만 할 수 있습니다 |
 | 다른 직원이 담당하는 건 | `403` | `FORBIDDEN_ROLE` | 다른 직원이 담당하는 입고 건입니다 |
+| `업로드 대기`가 아님 (예: 이미 올려서 `직원 확인 대기`) | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(직원 확인 대기)에서는 할 수 없습니다 |
 | 사진·PDF가 아님 (기본 설정에서 `text/plain` 포함) | `400` | `UNSUPPORTED_FILE_TYPE` | 사진(JPG·PNG·HEIC) 또는 PDF만 올릴 수 있습니다 |
 | 빈 파일 | `400` | `EMPTY_FILE` | 빈 파일입니다 |
 | 10MB 초과 | `400` | `FILE_TOO_LARGE` | 10MB 이하 파일만 올릴 수 있습니다 |
@@ -347,7 +369,7 @@ file=@statement.jpg (image/jpeg)
 
 | 상황 | 검수 건 상태 | 그 밖에 |
 | --- | --- | --- |
-| 품목 줄을 1개 이상 찾음 | `직원 확인 대기` | 이전 초안 줄을 지우고 새로 만든다. `summary_checked`도 처음(`false`)으로 돌아간다. 판독 로그(성공)가 남는다 |
+| 품목 줄을 1개 이상 찾음 | `직원 확인 대기` | 이전 초안 줄을 지우고 새로 만든다. `summary_checked`도 처음(`false`)으로 돌아간다. 올린 사용자에게 판독 완료 알림(`GET /notifications`). 판독 로그(성공)가 남는다 |
 | 품목 줄을 하나도 찾지 못함, 또는 그 밖의 판독 실패 | `업로드 대기` | `read_error`에 안내. 올린 사용자에게 알림(`GET /notifications`). 판독 로그(실패)가 남는다 |
 
 ---
@@ -380,8 +402,10 @@ Content-Type: application/json
 
 | 상황 | 상태 코드 | `error.code` | `error.message` |
 | --- | --- | --- | --- |
-| `직원 확인 대기`가 아님 | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(○○)에서는 할 수 없습니다 |
+| 검수 건이 없거나 다른 매장 검수 건 | `404` | `INSPECTION_NOT_FOUND` | 입고 검수 건을 찾을 수 없습니다 |
+| 직원·사장님이 아닌 역할 (담당 여부와 상관없이) | `403` | `FORBIDDEN_ROLE` | 직원 또는 사장님만 할 수 있습니다 |
 | 다른 직원이 담당하는 건 | `403` | `FORBIDDEN_ROLE` | 다른 직원이 담당하는 입고 건입니다 |
+| `직원 확인 대기`가 아님 | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(○○)에서는 할 수 없습니다 |
 | `quantity`가 0 이하 | `400` | `INVALID_QUANTITY` | 수량은 1 이상이어야 합니다 |
 | 등록되지 않은 상품 | `400` | `UNREGISTERED_PRODUCT` | 등록되지 않은 상품이 있습니다 |
 
@@ -438,8 +462,9 @@ Content-Type: application/json
 | 상황 | 상태 코드 | `error.code` | `error.message` |
 | --- | --- | --- | --- |
 | 검수 건이 없거나 다른 매장 검수 건 | `404` | `INSPECTION_NOT_FOUND` | 입고 검수 건을 찾을 수 없습니다 |
-| `직원 확인 대기`가 아님 (예: `재고 반영 완료` 뒤 — 재고 조정으로 따로 처리) | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(재고 반영 완료)에서는 할 수 없습니다 |
+| 직원·사장님이 아닌 역할 (담당 여부와 상관없이) | `403` | `FORBIDDEN_ROLE` | 직원 또는 사장님만 할 수 있습니다 |
 | 다른 직원이 담당하는 건 | `403` | `FORBIDDEN_ROLE` | 다른 직원이 담당하는 입고 건입니다 |
+| `직원 확인 대기`가 아님 (예: `재고 반영 완료` 뒤 — 재고 조정으로 따로 처리) | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(재고 반영 완료)에서는 할 수 없습니다 |
 | 이 검수 건에 없는 줄 ID | `404` | `LINE_NOT_FOUND` | 판독 줄을 찾을 수 없습니다 |
 | `quantity`·`manual_base_quantity`가 0 이하 | `400` | `INVALID_QUANTITY` | 수량은 1 이상이어야 합니다 |
 | 등록되지 않은 상품 (없는 ID, 다른 매장 상품 포함) | `400` | `UNREGISTERED_PRODUCT` | 등록되지 않은 상품이 있습니다 |
@@ -457,7 +482,7 @@ X-User-Id: 2
 
 **성공 — `200`**: 바뀐 검수 건 (`summary_checked`가 `true`)
 
-**실패**: 검수 건 1건 단위 공통 실패.
+**실패**: 검수 건 1건 단위 공통 실패. 검사 순서는 검수 건 없음(`404`) → 직원·사장님이 아닌 역할(`403` `FORBIDDEN_ROLE` "직원 또는 사장님만 할 수 있습니다") → 다른 직원이 담당하는 건(`403`) → 상태(`400`)다.
 
 ---
 
@@ -505,8 +530,9 @@ X-User-Id: 2
 
 | 상황 | 상태 코드 | `error.code` | `error.message` |
 | --- | --- | --- | --- |
-| `직원 확인 대기`가 아님 (예: 판독 전, 이미 확정함) | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(업로드 대기)에서는 할 수 없습니다 |
+| 직원·사장님이 아닌 역할 (담당 여부와 상관없이) | `403` | `FORBIDDEN_ROLE` | 직원 또는 사장님만 할 수 있습니다 |
 | 다른 직원이 담당하는 건 | `403` | `FORBIDDEN_ROLE` | 다른 직원이 담당하는 입고 건입니다 |
+| `직원 확인 대기`가 아님 (예: 판독 전, 이미 확정함) | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(업로드 대기)에서는 할 수 없습니다 |
 | 확인할 칸이 남아 있음 (`check_count` > 0) | `400` | `CHECK_REQUIRED` | 확인할 칸이 2개 남아 있습니다 |
 | 예외 건인데 사유가 없음·빈칸·공백만 있음 | `400` | `REASON_REQUIRED` | 예외 사유를 입력해 주세요 |
 
@@ -552,6 +578,7 @@ X-User-Id: 1
 ```bash
 DATABASE_URL=... python -m scripts.seed_demo   # DB를 비우고 시드 #1·#2·#4·#5 상태로 만든다 (개발용 DB에만)
 uvicorn app.main:app                            # 리허설에 text 명세서를 쓰려면 ALLOW_TEXT_UPLOAD=1
+# 워커를 따로 띄워 보려면: READING_WORKER=external uvicorn app.main:app 과 python -m app.worker 를 함께 띄운다
 ```
 
 - 시드 결과: 사용자 1(매장 1 사장님)·2(매장 1 직원)·3(매장 2 사장님), 상품 1(P-0123), 발주 1(`입고 대기`, P-0123 × 10), 검수 건 1(`업로드 대기`), 재고 0
@@ -572,5 +599,5 @@ uvicorn app.main:app                            # 리허설에 text 명세서를
 | 재고 반영 단가를 상품 기준 단가(`base_unit_price`)에도 반영할지 (지금은 바꾸지 않음) | 팀 (DATA-MODEL.md 미정) |
 | 허용 파일 형식·최대 크기(10MB), 원본을 얼마나 보관할지 | 팀 |
 | 상태가 맞지 않을 때 `400` 대신 `409`(충돌)를 쓸지 (US-02 명세와 같은 질문) | 팀 |
-| 기기 안에서 가리기로 바꿀 때 서버 가리기를 남길지 | 팀 (STACK.md) |
+| 판독 대기열의 재시도 횟수(3번)·멈춘 작업 판단 시간(10분), 워커를 띄울 컨테이너 호스팅 | 팀 (실제 판독 소요 시간을 잰 뒤) |
 | `ChangeHistory`(이 브랜치가 쓰는 이력 테이블)를 더 풍부한 변경 이력(필드별 action/old/new)으로 바꿀지 — US-07 문서 참고 | 팀 |

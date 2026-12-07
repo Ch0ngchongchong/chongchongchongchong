@@ -1,17 +1,18 @@
 import pytest
 
+from tests.auth_headers import auth_headers
 from tests.conftest import OWNER_ID_BY_STORE
 
 
 class ProductApi:
     """테스트 문장(store, product)을 API.md 항목 1·1-2 호출로 바꿔 주는 도우미.
-    store 번호는 그 매장 사장님의 X-User-Id로 보낸다 (API.md 공통 규칙)."""
+    store 번호는 그 매장 사장님의 Bearer 토큰으로 보낸다 (tests/auth_headers.py)."""
 
     def __init__(self, client):
         self.client = client
 
     def _headers(self, store):
-        return {"X-User-Id": str(OWNER_ID_BY_STORE[store])}
+        return auth_headers(OWNER_ID_BY_STORE[store])
 
     def create(self, store, product):
         response = self.client.post(
@@ -67,7 +68,7 @@ def product():
         "conversion_qty": 10,
         "base_unit_price": 2650,
         "price_alert_threshold_percent": None,
-        "order_quantity_limit": None,
+        "is_premium": False,
     }
 
 
@@ -114,19 +115,6 @@ def test_us08_update_to_negative_price_alert_threshold_is_rejected(
     assert product_api.list_products(store=1) == [product]
 
 
-# R7 수량 한도(order_quantity_limit)는 0 이하면 저장되지 않는다
-# (2026-11-16 멘토 데모 피드백 팀 결정: 사장님이 상품마다 직접 설정)
-@pytest.mark.parametrize("limit", [0, -1])
-def test_us08_nonpositive_order_quantity_limit_is_rejected(
-    product_api, product, limit
-):
-    product["order_quantity_limit"] = limit
-    before = product_api.list_products(store=1)
-    response = product_api.create_rejected(store=1, product=product)
-    assert response.json()["error"]["code"] == "INVALID_ORDER_QUANTITY_LIMIT"
-    assert product_api.list_products(store=1) == before
-
-
 def test_us08_other_store_cannot_view_product(product_api, product):
     product_api.create(store=1, product=product)
     assert product not in product_api.list_products(store=2)
@@ -151,8 +139,8 @@ class ReceivingApi:
     """발주 → 명세서 업로드 → 확정을 매장 1 사용자로 진행하는 도우미.
     사용자: conftest.py 시드 — 1 = 매장 1 사장님, 2 = 매장 1 직원."""
 
-    OWNER = {"X-User-Id": "1"}
-    STAFF = {"X-User-Id": "2"}
+    OWNER = auth_headers(1)
+    STAFF = auth_headers(2)
 
     def __init__(self, client):
         self.client = client
@@ -332,8 +320,25 @@ def test_us08_staff_cannot_update_product(product_api, product):
     response = product_api.client.patch(
         f"/products/{created['id']}",
         json={"base_unit_price": 1},
-        headers={"X-User-Id": "2"},  # store 1 직원 (conftest SEED_USERS)
+        headers=auth_headers(2),  # store 1 직원 (conftest SEED_USERS)
     )
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "FORBIDDEN_ROLE"
     assert product_api.list_products(store=1) == [product]
+
+
+
+
+# US-08 — 매장 1이 아닌 매장에서 등록한 경우 (일부러 틀린 구현 시험에서 찾은 빈틈,
+# document 이슈 #139). 위 테스트는 모두 매장 1에서 등록해서, 등록할 때 사용자
+# 매장을 쓰지 않고 항상 매장 1에 저장하는 잘못을 잡지 못했다.
+# US-08 인수 조건 #1(정상): 저장하면 (그 매장의) 상품 목록에 추가된다
+def test_us08_product_created_in_store2_appears_in_store2_list(product_api, product):
+    product_api.create(store=2, product=product)
+    assert product in product_api.list_products(store=2)
+
+
+# US-08 인수 조건 #4(권한): 다른 매장 사용자는 이 매장의 상품 목록을 볼 수 없다
+def test_us08_store1_cannot_view_product_created_in_store2(product_api, product):
+    product_api.create(store=2, product=product)
+    assert product not in product_api.list_products(store=1)

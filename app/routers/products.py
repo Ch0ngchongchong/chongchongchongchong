@@ -13,6 +13,7 @@ from app.db import get_db
 from app.models.product import Product
 from app.models.user import StoreUser
 from app.schemas.product import ProductCreate, ProductOut, ProductUpdate
+from app.services.auth import decode_access_token, x_user_id_header_allowed
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -26,11 +27,35 @@ def error_response(status_code: int, code: str, message: str) -> JSONResponse:
 
 
 def get_current_user(
-    x_user_id: int = Header(...),
+    authorization: str | None = Header(default=None),
+    x_user_id: int | None = Header(default=None, alias="X-User-Id"),
     db: Session = Depends(get_db),
 ) -> StoreUser:
-    """X-User-Id 헤더로 매장 사용자를 찾는다 (API.md 공통 규칙 [제안]).
-    없는 사용자일 때의 응답은 API.md에 없어 미정이다. 임시로 401을 돌려준다."""
+    """Authorization: Bearer <JWT>로 매장 사용자를 찾는다.
+    X-User-Id 헤더는 환경변수 ALLOW_X_USER_ID_HEADER가 켜져 있을 때만
+    (로컬 개발용) 받는다. 2026-12-01: 운영에서 아무 id나 보내 다른 사람으로
+    인증되는 걸 막으려고 기본값을 껐다. 프론트가 Bearer로 옮기면 지운다.
+    없는 사용자·유효하지 않은 토큰일 때의 응답은 API.md에 없어 미정이다.
+    임시로 401을 돌려준다."""
+    if authorization is not None and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1]
+        user_id = decode_access_token(token)
+        if user_id is None:
+            raise HTTPException(status_code=401, detail="유효하지 않은 토큰입니다")
+        user = db.get(StoreUser, user_id)
+        if user is None:
+            raise HTTPException(status_code=401, detail="등록되지 않은 사용자입니다")
+        return user
+    if x_user_id is not None and not x_user_id_header_allowed():
+        raise HTTPException(
+            status_code=401,
+            detail=(
+                "X-User-Id 헤더는 쓸 수 없습니다. "
+                "로그인 후 Authorization: Bearer 토큰을 보내 주세요"
+            ),
+        )
+    if x_user_id is None:
+        raise HTTPException(status_code=401, detail="인증 정보가 없습니다")
     user = db.get(StoreUser, x_user_id)
     if user is None:
         raise HTTPException(status_code=401, detail="등록되지 않은 사용자입니다")
@@ -70,14 +95,6 @@ def create_product(
             400,
             "INVALID_PRICE_ALERT_THRESHOLD",
             "단가 경고 기준은 0 이상이어야 합니다",
-        )
-
-    # R7 수량 한도는 0보다 커야 한다 (0 이하면 한도라는 의미가 없다)
-    if body.order_quantity_limit is not None and body.order_quantity_limit <= 0:
-        return error_response(
-            400,
-            "INVALID_ORDER_QUANTITY_LIMIT",
-            "발주 수량 한도는 0보다 커야 합니다",
         )
 
     # ① 같은 매장에 상품 코드가 이미 있으면 저장하지 않는다 (US-08)
@@ -168,15 +185,6 @@ def update_product(
             400,
             "INVALID_PRICE_ALERT_THRESHOLD",
             "단가 경고 기준은 0 이상이어야 합니다",
-        )
-
-    # R7 수량 한도는 0보다 커야 한다
-    order_quantity_limit = changes.get("order_quantity_limit")
-    if order_quantity_limit is not None and order_quantity_limit <= 0:
-        return error_response(
-            400,
-            "INVALID_ORDER_QUANTITY_LIMIT",
-            "발주 수량 한도는 0보다 커야 합니다",
         )
 
     # ① 바꾸려는 상품 코드가 같은 매장의 다른 상품에 있으면 저장하지 않는다 (US-08)

@@ -4,8 +4,10 @@
 #
 #   1  GET  /inspections                      업로드 대기 건 찾기
 #   2  POST /inspections/{id}/document        명세서 올리기: 업로드 대기 → 판독 중
-#   3  (백그라운드) 판독                         판독 중 → 직원 확인 대기
-#                                               (실패 시 업로드 대기)
+#                                               + 판독 대기열에 작업 넣기
+#   3  (대기열) 판독                             판독 중 → 직원 확인 대기
+#                                               (실패 시 업로드 대기), 결과 알림
+#      누가 대기열을 꺼내는지는 READING_WORKER (app/services/reading_queue.py)
 #      GET  /inspections/{id}                 화면이 폴링으로 상태·초안을 다시 확인
 #   4  PATCH /inspections/{id}/lines/{line_id} (필요할 때) 후보 고르기·수량 고치기
 #      POST /inspections/{id}/confirm         직원 확정
@@ -26,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models.audit import ChangeHistory, DocumentContent, ExceptionPhoto, ReadingLog
 from app.models.inspection import Inspection
+from app.models.notification import Notification
 from app.models.product import Product
 from app.models.purchase_order import PurchaseOrder
 from app.models.receiving import (
@@ -45,11 +48,11 @@ from app.schemas.inspection import (
     InspectionOut,
     ReasonInput,
 )
+from app.services import reading_queue
 from app.services.reading import (
     apply_stock,
     evaluate,
     latest_document,
-    run_reading,
 )
 
 router = APIRouter(prefix="/inspections", tags=["inspections"])
@@ -88,6 +91,18 @@ def _invalid_status(inspection: Inspection):
         400,
         "INVALID_STATUS_TRANSITION",
         f"지금 상태({inspection.status})에서는 할 수 없습니다",
+    )
+
+
+# 명세서 올리기·줄 추가·판독 줄 수정·합계 확인·확정·예외 사진 올리기는
+# 매장의 직원·사장님만 한다. 그 밖의 역할은 담당자 여부와 상관없이 막는다
+# (역할 검사 → 담당 직원 검사 순서, owner_action과 같음)
+STAFF_ROLES = ("직원", "사장님")
+
+
+def _forbidden_unless_staff(user: StoreUser):
+    return forbidden_unless_role(
+        user, *STAFF_ROLES, message="직원 또는 사장님만 할 수 있습니다"
     )
 
 
@@ -164,6 +179,8 @@ def _to_out(db: Session, inspection: Inspection) -> dict:
                 "product_id": c.line.product_id,
                 "quantity": c.line.quantity,
                 "unit": c.line.unit,
+                "unit_price": c.line.unit_price,
+                "amount": c.line.amount,
                 "manual_base_quantity": c.line.manual_base_quantity,
                 "damaged": c.line.damaged,
                 # 재고 반영이 끝난 건은 그때 저장한 값을 보여 준다
@@ -194,6 +211,7 @@ def _to_out(db: Session, inspection: Inspection) -> dict:
         "check_count": evaluation.check_count,
         "all_match": evaluation.all_match,
         "total_amount": inspection.read_total_amount,
+        "document_date": inspection.read_document_date,
         "summary_mismatch": evaluation.summary_mismatch,
         "summary_checked": evaluation.summary_checked,
         "final_amount": evaluation.final_amount,
@@ -242,10 +260,12 @@ def upload_document(
     db: Session = Depends(get_db),
 ):
     """명세서 사진·PDF를 올린다: `업로드 대기` → `판독 중` (데모 2단계, US-03).
-    판독은 응답 뒤 백그라운드에서 돈다."""
+    판독은 하지 않고 판독 대기열에 작업만 넣는다. 화면은 폴링으로 결과를 본다."""
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
+    if (denied := _forbidden_unless_staff(user)) is not None:
+        return denied
     if (denied := _forbidden_unless_assigned(user, inspection)) is not None:
         return denied
     if inspection.status != INSPECTION_STATUS_UPLOAD_WAITING:
@@ -280,10 +300,14 @@ def upload_document(
     if inspection.assigned_employee_id is None and user.role == "직원":
         inspection.assigned_employee_id = user.id
     inspection.status = INSPECTION_READING
+    # 상태 변경과 같은 트랜잭션에서 넣어, `판독 중`인데 작업이 없는 건을 만들지 않는다
+    reading_queue.enqueue(db, inspection.id, document.id)
     db.commit()
     db.refresh(inspection)
 
-    background_tasks.add_task(run_reading, inspection.id)
+    if reading_queue.worker_mode() == reading_queue.READING_WORKER_INLINE:
+        # 워커를 따로 띄우지 않는 설정: 이 서버가 응답 뒤 대기열을 비운다
+        background_tasks.add_task(reading_queue.drain)
     return _to_out(db, inspection)
 
 
@@ -301,6 +325,8 @@ def add_line(
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
+    if (denied := _forbidden_unless_staff(user)) is not None:
+        return denied
     if (denied := _forbidden_unless_assigned(user, inspection)) is not None:
         return denied
     if inspection.status != INSPECTION_STAFF_REVIEW:
@@ -364,6 +390,8 @@ def update_line(
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
+    if (denied := _forbidden_unless_staff(user)) is not None:
+        return denied
     if (denied := _forbidden_unless_assigned(user, inspection)) is not None:
         return denied
     if inspection.status != INSPECTION_STAFF_REVIEW:
@@ -380,6 +408,11 @@ def update_line(
     for name in ("quantity", "manual_base_quantity"):
         if name in changes and changes[name] is not None and changes[name] <= 0:
             return error_response(400, "INVALID_QUANTITY", "수량은 1 이상이어야 합니다")
+    for name in ("unit_price", "amount"):
+        if name in changes and changes[name] is not None and changes[name] <= 0:
+            return error_response(
+                400, "INVALID_UNIT_PRICE_OR_AMOUNT", "단가·금액은 0보다 커야 합니다"
+            )
     if changes.get("product_id") is not None:
         exists = db.scalar(
             select(Product.id).where(
@@ -426,6 +459,8 @@ def check_summary(
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
+    if (denied := _forbidden_unless_staff(user)) is not None:
+        return denied
     if (denied := _forbidden_unless_assigned(user, inspection)) is not None:
         return denied
     if inspection.status != INSPECTION_STAFF_REVIEW:
@@ -459,6 +494,8 @@ def confirm_inspection(
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
+    if (denied := _forbidden_unless_staff(user)) is not None:
+        return denied
     if (denied := _forbidden_unless_assigned(user, inspection)) is not None:
         return denied
     if inspection.status != INSPECTION_STAFF_REVIEW:
@@ -479,6 +516,23 @@ def confirm_inspection(
         inspection.status = INSPECTION_STOCK_APPLIED
     else:
         inspection.status = INSPECTION_OWNER_APPROVAL
+        # 최종 금액이 발주의 금액 경고 기준을 넘은 예외 건은 사장님에게
+        # 능동적으로 알린다 (2026-11-16 멘토 데모 피드백 팀 결정의 "알람을
+        # 준다" 부분. 그 밖의 예외 사유는 알림을 만들지 않는다)
+        if evaluation.amount_over_limit:
+            owners = db.scalars(
+                select(StoreUser).where(
+                    StoreUser.store_id == user.store_id, StoreUser.role == "사장님"
+                )
+            ).all()
+            for owner in owners:
+                db.add(
+                    Notification(
+                        user_id=owner.id,
+                        inspection_id=inspection.id,
+                        message="최종 금액이 한도를 넘어 승인이 필요합니다",
+                    )
+                )
     db.add(
         ChangeHistory(
             inspection_id=inspection.id,
@@ -581,12 +635,9 @@ def inspection_metrics(
     """판독 원본값과 직원 확정값을 비교한 필드별 정확도·고친 줄 비율·
     행 누락률·업로드~확정 시간 (US-07, 미팅1 피드백 8).
 
-    - 품목·수량·단위는 직원이 PATCH lines/{line_id}로 고칠 수 있는 필드라
-      판독 원본(candidates[0]·read_quantity·read_unit)과 비교해 정확도를 잰다.
-    - 단가·금액은 지금 직원이 고칠 수 있는 칸이 아니다(InspectionLineUpdate에
-      product_id·quantity·unit만 있다). 그래서 언제나 1.0이 나온다 — 실제로
-      틀릴 수 있게 고치는 기능이 생기면 다시 계산해야 한다(DATA-MODEL.md
-      '변경 이력에 어느 필드가 바뀌었는지' 아직 정하지 못한 것과 같은 결).
+    - 품목·수량·단위·단가·금액은 직원이 PATCH lines/{line_id}로 고칠 수 있는
+      필드라 판독 원본(candidates[0]·read_quantity·read_unit·read_unit_price·
+      read_amount)과 비교해 정확도를 잰다.
     - 행 누락률(직원이 추가한 줄 비율)은 '판독 원본' 이력에 없는 line_no를
       센다. 지금은 직원이 줄을 추가하는 API가 없어 항상 0이지만, 생기면
       이 계산은 바로 맞게 작동한다.
@@ -616,7 +667,8 @@ def inspection_metrics(
         if h.new_value
     }
 
-    item_matches = quantity_matches = unit_matches = corrected = added = 0
+    item_matches = quantity_matches = unit_matches = 0
+    unit_price_matches = amount_matches = corrected = added = 0
     for line in lines:
         top_candidate = line.candidates[0]["product_id"] if line.candidates else None
         if line.product_id == top_candidate:
@@ -625,10 +677,16 @@ def inspection_metrics(
             quantity_matches += 1
         if line.unit == line.read_unit:
             unit_matches += 1
+        if line.unit_price == line.read_unit_price:
+            unit_price_matches += 1
+        if line.amount == line.read_amount:
+            amount_matches += 1
         if (
             line.product_id != top_candidate
             or line.quantity != line.read_quantity
             or line.unit != line.read_unit
+            or line.unit_price != line.read_unit_price
+            or line.amount != line.read_amount
         ):
             corrected += 1
         if line.line_no not in original_line_nos:
@@ -662,8 +720,8 @@ def inspection_metrics(
             "품목": ratio(item_matches),
             "수량": ratio(quantity_matches),
             "단위": ratio(unit_matches),
-            "단가": ratio(total),
-            "금액": ratio(total),
+            "단가": ratio(unit_price_matches),
+            "금액": ratio(amount_matches),
         },
         "corrected_line_ratio": ratio(corrected),
         "added_line_ratio": ratio(added),
@@ -681,6 +739,8 @@ def upload_exception_photo(
     inspection = _find(db, inspection_id, user, lock=True)
     if inspection is None:
         return _not_found()
+    if (denied := _forbidden_unless_staff(user)) is not None:
+        return denied
     if (denied := _forbidden_unless_assigned(user, inspection)) is not None:
         return denied
     if inspection.status != INSPECTION_STAFF_REVIEW:

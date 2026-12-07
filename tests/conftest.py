@@ -18,6 +18,22 @@ if not TEST_DATABASE_URL:
 # app.db는 불러올 때 DATABASE_URL을 읽으므로, app을 불러오기 전에 테스트 DB로 바꿔 둔다.
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
+# 테스트 요청은 Authorization: Bearer로 보낸다 (tests/auth_headers.py).
+# 토큰 서명용 시크릿은 테스트 전용 값으로 고정하고, X-User-Id 헤더는 운영과
+# 같게 꺼 둔다 — X-User-Id가 켜진 동작은 test_auth.py에서만 켜서 확인한다.
+os.environ["JWT_SECRET"] = "test-secret-do-not-use-in-prod-32bytes+"
+os.environ.pop("ALLOW_X_USER_ID_HEADER", None)
+
+# 운영 기본 OCR은 Tesseract(`local`)지만, 테스트는 가짜 사진 바이트를 올리고
+# 가상 명세서로 흐름을 확인하므로 데모 엔진으로 고정한다.
+# 실제 OCR 동작은 tests/test_ocr.py에서 따로 확인한다.
+os.environ["OCR_ENGINE"] = "demo"
+
+# 정리기는 OPENAI_API_KEY가 있으면 기본으로 `openai`가 된다. 개발 PC에 키가 있어도
+# 테스트가 실제 OpenAI를 부르지 않게 `rule`로 고정한다. LLM 경로는 테스트마다
+# STRUCTURER=openai와 가짜 OpenAI 클라이언트로 확인한다 (test_us03_reading.py).
+os.environ["STRUCTURER"] = "rule"
+
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.db import Base, SessionLocal, engine  # noqa: E402

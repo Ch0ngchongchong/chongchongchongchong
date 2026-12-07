@@ -3,6 +3,9 @@
 #
 #   원본 파일 ─OCR─▶ 텍스트 ─가리기─▶ 가린 텍스트 ─LLM(정리·후보)─▶ 초안 줄
 #
+# run_reading()은 업로드 API가 직접 부르지 않는다. 업로드 API는 판독 대기열에
+# 작업을 넣기만 하고, 대기열(app/services/reading_queue.py)이 꺼내서 부른다.
+#
 # 원본 파일은 OCR에만 넘긴다. LLM 단계에는 가린 텍스트와 상품 기준 정보만 넘긴다.
 # 이 파일의 판독 단계는 재고를 바꾸지 않는다. 재고는 apply_stock()에서만 바꾸고,
 # apply_stock()은 직원 확정 API에서만 부른다 (R3).
@@ -42,11 +45,18 @@ MATCH_NOT_IN_ORDER = "발주에 없음"
 MATCH_QTY_DIFF = "수량 다름"
 MATCH_PRICE_DIFF = "단가 다름"
 MATCH_DAMAGED = "파손"  # 직원이 파손을 표시함 (US-04)
+# 사장님이 고가 상품으로 지정함 → 가격 일치 여부와 무관하게 항상 예외
+# (US-06, 미팅2 피드백 13. 효과는 backlog.md에 미확정이었으나 2026-11-24
+# 팀 확인으로 정함)
+MATCH_PREMIUM = "고가 상품"
 MATCH_MISSING_IN_STATEMENT = "명세서에 없음"  # 발주 줄인데 명세서에 없음
 
 # 규칙 검증 실패 칸 (US-03 안전장치, 미팅1 피드백 6)
 RULE_AMOUNT_MISMATCH = "AMOUNT_MISMATCH"  # 수량 × 단가 ≠ 금액
 RULE_NUMBER_NOT_IN_OCR = "NUMBER_NOT_IN_OCR"  # OCR 글자에 없는 숫자가 판독 결과에 있음
+
+# 판독이 끝났을 때 올린 직원에게 남기는 알림 (US-03)
+READING_DONE_MESSAGE = "명세서 판독이 끝났습니다. 판독 결과를 확인해 주세요"
 
 
 def _numbers_in_text(text: str) -> set[str]:
@@ -71,8 +81,55 @@ def latest_document(db: Session, inspection_id: int) -> InspectionDocument | Non
     )
 
 
+def _record_failure(
+    db: Session,
+    inspection: Inspection,
+    document: InspectionDocument | None,
+    reason: str,
+) -> None:
+    """판독 실패: `업로드 대기`로 돌아가고, 올린 직원에게 다시 올려 달라는
+    알림을 남긴다 (US-03). 화면은 폴링으로 read_error도 볼 수 있다."""
+    inspection.status = INSPECTION_STATUS_UPLOAD_WAITING
+    if document is not None:
+        document.read_error = f"{reason}. 명세서를 다시 올려 주세요"
+        db.add(
+            ReadingLog(
+                inspection_id=inspection.id,
+                document_id=document.id,
+                elapsed_seconds=max(
+                    0,
+                    (
+                        datetime.now(timezone.utc)
+                        - document.uploaded_at.replace(tzinfo=timezone.utc)
+                    ).total_seconds(),
+                ),
+                outcome="실패",
+            )
+        )
+        db.add(
+            Notification(
+                user_id=document.uploaded_by,
+                inspection_id=inspection.id,
+                message=document.read_error,
+            )
+        )
+    db.commit()
+
+
+def fail_reading(inspection_id: int, reason: str) -> None:
+    """판독 작업을 여러 번 다시 해도 끝내지 못했을 때 대기열이 부른다
+    (app/services/reading_queue.py). 아직 `판독 중`인 건만 실패로 돌린다."""
+    with SessionLocal() as db:
+        inspection = db.get(Inspection, inspection_id)
+        if inspection is None or inspection.status != INSPECTION_READING:
+            return
+        _record_failure(db, inspection, latest_document(db, inspection_id), reason)
+
+
 def run_reading(inspection_id: int) -> None:
-    """업로드 직후 백그라운드에서 돈다. 요청과 다른 DB 세션을 쓴다."""
+    """판독 대기열의 작업 하나를 처리한다 (app/services/reading_queue.py).
+    요청과 다른 DB 세션을 쓰고, 성공·실패 결과를 한 번에 커밋한다.
+    중간에 프로세스가 죽으면 아무것도 커밋되지 않아 대기열이 다시 시도할 수 있다."""
     with SessionLocal() as db:
         inspection = db.get(Inspection, inspection_id)
         if inspection is None or inspection.status != INSPECTION_READING:
@@ -103,40 +160,14 @@ def run_reading(inspection_id: int) -> None:
             if not drafts:
                 raise OcrError("명세서에서 품목 줄을 찾지 못했습니다")
             total_amount = getattr(structurer, "total_amount", None)
+            document_date = getattr(structurer, "document_date", None)
             numbers_in_ocr = _numbers_in_text(text)
         except Exception as exc:
             if not isinstance(exc, OcrError):
                 logging.exception("명세서 판독 실패")
                 exc = OcrError("명세서를 판독하지 못했습니다")
-            # 판독 실패: `업로드 대기`로 돌아가고, 올린 직원에게 다시 올려 달라는
-            # 알림을 남긴다 (US-03). 화면은 폴링으로 read_error도 볼 수 있다.
             db.rollback()
-            inspection.status = INSPECTION_STATUS_UPLOAD_WAITING
-            if document is not None:
-                document.read_error = f"{exc}. 명세서를 다시 올려 주세요"
-            if document is not None:
-                db.add(
-                    ReadingLog(
-                        inspection_id=inspection_id,
-                        document_id=document.id,
-                        elapsed_seconds=max(
-                            0,
-                            (
-                                datetime.now(timezone.utc)
-                                - document.uploaded_at.replace(tzinfo=timezone.utc)
-                            ).total_seconds(),
-                        ),
-                        outcome="실패",
-                    )
-                )
-                db.add(
-                    Notification(
-                        user_id=document.uploaded_by,
-                        inspection_id=inspection_id,
-                        message=document.read_error,
-                    )
-                )
-            db.commit()
+            _record_failure(db, inspection, document, str(exc))
             return
 
         # 다시 판독하는 경우를 대비해 이전 초안 줄은 지운다
@@ -168,10 +199,13 @@ def run_reading(inspection_id: int) -> None:
                     product_id=top,
                     quantity=draft.quantity,
                     unit=draft.unit,
+                    unit_price=draft.unit_price,
+                    amount=draft.amount,
                     numbers_not_in_ocr=_has_number_not_in_ocr(draft, numbers_in_ocr),
                 )
             )
         inspection.read_total_amount = total_amount
+        inspection.read_document_date = document_date
         inspection.summary_checked = False
         db.add(
             ReadingLog(
@@ -208,6 +242,14 @@ def run_reading(inspection_id: int) -> None:
             )
         document.read_error = None
         inspection.status = INSPECTION_STAFF_REVIEW
+        # 판독 완료: 올린 직원에게 판독 결과를 확인해 달라는 알림을 남긴다 (US-03)
+        db.add(
+            Notification(
+                user_id=document.uploaded_by,
+                inspection_id=inspection_id,
+                message=READING_DONE_MESSAGE,
+            )
+        )
         db.commit()
 
 
@@ -410,6 +452,8 @@ def evaluate(db: Session, inspection: Inspection) -> Evaluation:
         product = check.product
         if check.line.damaged:
             check.status = MATCH_DAMAGED
+        elif product.is_premium:
+            check.status = MATCH_PREMIUM
         elif product.id not in ordered:
             check.status = MATCH_NOT_IN_ORDER
         elif received[product.id] != ordered[product.id]:
@@ -431,7 +475,7 @@ def evaluate(db: Session, inspection: Inspection) -> Evaluation:
     ]
 
     lines_amount_sum = sum(
-        check.line.read_amount for check in checks if check.line.read_amount is not None
+        check.line.amount for check in checks if check.line.amount is not None
     )
     summary_mismatch = (
         inspection.read_total_amount is not None
@@ -442,7 +486,7 @@ def evaluate(db: Session, inspection: Inspection) -> Evaluation:
     final_amount = sum(
         check.base_quantity * _base_unit_price(check.line, check.product)
         for check in checks
-        if check.base_quantity is not None and check.line.read_unit_price is not None
+        if check.base_quantity is not None and check.line.unit_price is not None
     )
     amount_over_limit = (
         order.amount_alert_threshold is not None
@@ -477,10 +521,11 @@ def _rule_violations(line: InspectionLine) -> list[str]:
 
 
 def _base_unit_price(line: InspectionLine, product: Product) -> int:
-    """읽은 단가를 기준 단위 1개당 단가로 바꾼다.
+    """지금 고른 단가(line.unit_price, 기본값은 OCR이 읽은 값과 같다. 직원이
+    PATCH로 고쳤으면 그 값)를 기준 단위 1개당 단가로 바꾼다.
     포장 단위 단가면 환산값으로 나눈다."""
     per_unit = to_base_quantity(1, line.unit, product)
-    return line.read_unit_price // per_unit if per_unit else line.read_unit_price
+    return line.unit_price // per_unit if per_unit else line.unit_price
 
 
 def _price_differs(line: InspectionLine, product: Product) -> bool:
@@ -489,7 +534,7 @@ def _price_differs(line: InspectionLine, product: Product) -> bool:
     조금이라도 다르면 다르다고 본다. 설정돼 있으면 기준 단가보다 그 비율
     이상 '높을 때만' 다르다고 본다 — 더 싸게 들어온 건 경고하지 않는다
     (2026-11-16 멘토 데모 피드백 팀 결정: 사장님이 상품마다 직접 설정)."""
-    if line.read_unit_price is None or product.base_unit_price is None:
+    if line.unit_price is None or product.base_unit_price is None:
         return False
     effective_price = _base_unit_price(line, product)
     threshold = product.price_alert_threshold_percent
@@ -517,7 +562,7 @@ def apply_stock(db: Session, inspection: Inspection, evaluation: Evaluation) -> 
         product = check.product
         check.line.applied_base_quantity = check.base_quantity
         check.line.applied_conversion_qty = product.conversion_qty
-        if check.line.read_unit_price is not None:
+        if check.line.unit_price is not None:
             product.base_unit_price = _base_unit_price(check.line, product)
         check.line.applied_unit_price = product.base_unit_price
 

@@ -14,10 +14,12 @@
 
 import pytest
 
+from tests.auth_headers import auth_headers
+
 OWNER_ID, STAFF_ID = 1, 2
-OWNER = {"X-User-Id": str(OWNER_ID)}
-STAFF = {"X-User-Id": str(STAFF_ID)}
-OTHER_STORE_OWNER = {"X-User-Id": "3"}
+OWNER = auth_headers(OWNER_ID)
+STAFF = auth_headers(STAFF_ID)
+OTHER_STORE_OWNER = auth_headers(3)
 
 SEOUL_MILK = {
     "product_code": "P-0123",

@@ -6,7 +6,7 @@
 # 이 파일은 테스트를 먼저 쓴 것이다. 구현이 없어 실패하는 테스트가 있다.
 #
 # 이 파일에서 다루지 않은 US-03 인수 조건 (팀 질문으로 남김)
-#  - 판독 완료 알림, 판독 실패 시 다시 올려 달라는 알림: 알림 API 약속이 없음
+#  - 판독 완료 알림, 판독 실패 시 다시 올려 달라는 알림: test_inspection_flows.py에서 확인
 #  - 사진·PDF가 아닌 파일 거절: 지금 서버는 데모용으로 text/plain을 받는다.
 #    text/plain도 거절해야 하는지 팀이 정해야 함
 
@@ -14,14 +14,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.auth_headers import auth_headers
+
 # 아직 구현이 없는 인수 조건 표시. 기대값은 그대로 두고 표시만 한다.
 # strict=True라서 구현이 끝나 통과하면 이 표시 때문에 실패한다 → 그때 표시를 지운다
 NOT_IMPLEMENTED = pytest.mark.xfail(
     strict=True, reason="US-03 구현 전 (테스트 먼저 작성, document 이슈 #143)"
 )
 
-OWNER = {"X-User-Id": "1"}
-STAFF = {"X-User-Id": "2"}
+OWNER = auth_headers(1)
+STAFF = auth_headers(2)
 
 SEOUL_MILK = {
     "product_code": "P-0123",
@@ -203,6 +205,32 @@ def test_us03_each_line_shows_spec(monkeypatch, client, product_id, inspection_i
     assert line["read"]["spec"] == "1L"
 
 
+# ---------- (정상) 작성일(document_date) ----------
+
+
+def test_us03_document_date_is_stored_and_shown(
+    monkeypatch, client, product_id, inspection_id
+):
+    # US-03 (정상) 03 3-4 공통 JSON의 document_date가 저장되고 응답에 나온다
+    document = _document()
+    document["document_date"] = "2026-11-20"
+    _llm_returns(monkeypatch, document)
+    _upload(client, inspection_id, MATCHING_STATEMENT.encode())
+    assert _get(client, inspection_id)["document_date"] == "2026-11-20"
+
+
+def test_us03_uncertain_document_date_is_blank(
+    monkeypatch, client, product_id, inspection_id
+):
+    # LLM이 document_date를 확신하지 못하면(문서 전체 uncertain_fields) 빈칸으로 둔다
+    document = _document()
+    document["document_date"] = "2026-11-20"
+    document["uncertain_fields"] = ["document_date"]
+    _llm_returns(monkeypatch, document)
+    _upload(client, inspection_id, MATCHING_STATEMENT.encode())
+    assert _get(client, inspection_id)["document_date"] is None
+
+
 # ---------- (정상) 불확실한 값·규칙 검증 실패 칸은 추측값 없이 빈칸으로 강조 ----------
 
 
@@ -343,34 +371,81 @@ def test_us03_product_list_is_sent_to_llm(
     assert "서울우유 1000ml" in str(request)
 
 
+def _llm_candidate(product_code, confidence=0.9, reason="LLM이 고른 이유"):
+    return {"product_code": product_code, "confidence": confidence, "reason": reason}
+
+
 def test_us03_llm_item_candidate_is_used(
     client, product_id, inspection_id, monkeypatch
 ):
-    # LLM이 고른 품목 후보(코드·이유)가 그대로 후보로 쓰인다
+    # LLM이 고른 품목 후보(코드·확신도·이유)가 그대로 후보로 쓰인다.
+    # 점수는 LLM이 준 확신도다 (규칙 점수가 아니다)
     _llm_returns(
         monkeypatch,
-        _document(
-            item_candidates=[{"product_code": "P-0123", "reason": "LLM이 고른 이유"}]
-        ),
+        _document(item_candidates=[_llm_candidate("P-0123", confidence=0.87)]),
     )
     _upload(client, inspection_id, MATCHING_STATEMENT.encode())
     [line] = _get(client, inspection_id)["lines"]
     [candidate] = line["candidates"]
     assert candidate["product_id"] == product_id
+    assert candidate["score"] == 0.87
     assert candidate["reason"] == "LLM이 고른 이유"
+
+
+def test_us03_llm_candidates_are_sorted_by_confidence_and_clamped(
+    client, product_id, inspection_id, monkeypatch
+):
+    # 후보는 LLM 확신도가 높은 순이고, 0~1 밖의 값은 잘라 쓴다.
+    # 같은 상품이 두 번 나오면 하나만 남긴다
+    other = client.post(
+        "/products",
+        json={**SEOUL_MILK, "product_code": "P-0124", "name": "서울우유 900ml"},
+        headers=OWNER,
+    ).json()["id"]
+    _llm_returns(
+        monkeypatch,
+        _document(
+            item_candidates=[
+                _llm_candidate("P-0124", confidence=0.4, reason="용량이 달라요"),
+                _llm_candidate("P-0123", confidence=1.7, reason="이름이 같아요"),
+                _llm_candidate("P-0124", confidence=-0.2, reason="중복"),
+            ]
+        ),
+    )
+    _upload(client, inspection_id, MATCHING_STATEMENT.encode())
+    [line] = _get(client, inspection_id)["lines"]
+    assert [(c["product_id"], c["score"]) for c in line["candidates"]] == [
+        (product_id, 1.0),
+        (other, 0.4),
+    ]
+    assert line["product_id"] == product_id
+
+
+def test_us03_llm_no_candidate_does_not_fall_back_to_similarity(
+    client, product_id, inspection_id, monkeypatch
+):
+    # LLM이 맞는 상품이 없다고 하면(빈 배열) 글자 유사도로 후보를 만들지 않는다.
+    # 규칙 방식이었다면 '서울우유 1000m1'(OCR 오타)은 유사도로 후보가 붙는다
+    _llm_returns(
+        monkeypatch,
+        _document(name="서울우유 1000m1", raw_name="서울우유 1000m1",
+                  item_candidates=[]),
+    )
+    _upload(client, inspection_id, MATCHING_STATEMENT.encode())
+    [line] = _get(client, inspection_id)["lines"]
+    assert line["candidates"] == []
+    assert line["product_id"] is None
 
 
 def test_us03_llm_candidate_with_unknown_code_is_dropped(
     client, product_id, inspection_id, monkeypatch
 ):
     # 매장 상품 목록에 없는 코드(LLM이 지어낸 것)는 버리고, 남는 후보가 없으면
-    # 기존 글자 유사도(_candidates)로 되돌아간다. 품목명이 상품명과 같아
-    # 되돌아간 쪽은 찾아낸다
+    # 코드·상품명이 정확히 일치하는 상품만 붙인다. 품목명이 상품명과 같아
+    # 그 상품은 찾아낸다
     _llm_returns(
         monkeypatch,
-        _document(
-            item_candidates=[{"product_code": "P-9999", "reason": "지어낸 코드"}]
-        ),
+        _document(item_candidates=[_llm_candidate("P-9999", reason="지어낸 코드")]),
     )
     _upload(client, inspection_id, MATCHING_STATEMENT.encode())
     [line] = _get(client, inspection_id)["lines"]

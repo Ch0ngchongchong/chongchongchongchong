@@ -1,6 +1,6 @@
 # US-06·US-07 예외 건 사장 승인·반려, 변경 이력·알림 API 명세
 
-- 기능: F-06·F-07 / 스토리: US-06 예외 건 사장 승인·반려 (취소·반려 경로), US-07 변경 이력·정확도 지표, US-03 판독 실패 알림
+- 기능: F-06·F-07 / 스토리: US-06 예외 건 사장 승인·반려 (취소·반려 경로), US-07 변경 이력·정확도 지표, US-03 판독 완료·실패 알림
 - 근거: document 레포 `docs/requirements/backlog.md` US-03·US-06·US-07, `docs/DATA-MODEL.md` 입고 검수 건(exception_reason·reject_reason)·판독 로그·변경 이력·재고, `docs/domain/03-rules-states-llm.md` 3-2·R3
 - 공통 규칙, 검수 건 응답 필드, 판독·직원 확인·일반 건 확정은 `US-03-04-inspections.md`를 본다
 - 2026-11-24 병합 조율 메모: 이 문서는 한때 `feat/r7-quantity-limit-and-amount-alert`와 `feat/remaining-inspection-apis`(신은총님) 두 브랜치로 갈라졌다. 승인·반려 흐름과 변경 이력은 이 브랜치의 설계(`ChangeHistory` 기반, 사유는 단일 `reason` 필드)를 기준으로 하고, 알림(US-03)·단위 환산 수동 입력(`manual_base_quantity`)·부족 입고(`short_order_lines`)는 신은총님 쪽에만 있던 기능이라 이 설계 위로 다시 옮겨 왔다
@@ -22,7 +22,7 @@
 | `GET` | `/inspections/{inspection_id}/history` | 검수 건의 변경 이력을 볼 때 | 없음 | 사장님만 |
 | `GET` | `/inspections/{inspection_id}/reading-logs` | 판독 로그(토큰·비용·걸린 시간)를 볼 때 | 없음 | 사장님만 |
 | `GET` | `/inspections/{inspection_id}/metrics` | 판독 정확도·고친 줄 비율·행 누락률·걸린 시간을 볼 때 (US-07) | 없음 | 사장님만 |
-| `GET` | `/notifications` | 내 알림(판독 실패 등)을 볼 때 | 없음 | 본인 |
+| `GET` | `/notifications` | 내 알림(판독 완료·실패 등)을 볼 때 | 없음 | 본인 |
 | `POST` | `/notifications/{notification_id}/read` | 알림을 읽음으로 표시할 때 | 없음 | 본인 |
 
 **상태 흐름 (입고 검수 건, 이 문서 범위)**
@@ -167,6 +167,7 @@ file=@box.jpg (image/jpeg)
 | 상황 | 상태 코드 | `error.code` | `error.message` |
 | --- | --- | --- | --- |
 | 검수 건이 없거나 다른 매장 검수 건 | `404` | `INSPECTION_NOT_FOUND` | 입고 검수 건을 찾을 수 없습니다 |
+| 직원·사장님이 아닌 역할 (담당 여부와 상관없이) | `403` | `FORBIDDEN_ROLE` | 직원 또는 사장님만 할 수 있습니다 |
 | 다른 직원이 담당하는 건 | `403` | `FORBIDDEN_ROLE` | 다른 직원이 담당하는 입고 건입니다 |
 | `직원 확인 대기`가 아님 | `400` | `INVALID_STATUS_TRANSITION` | 지금 상태(사장 승인 대기)에서는 할 수 없습니다 |
 | 사진이 아님 (PDF 포함) | `400` | `UNSUPPORTED_FILE_TYPE` | 사진만 올릴 수 있습니다 |
@@ -492,7 +493,11 @@ X-User-Id: 1
 
 ## 12. 알림 — `GET /notifications`, `POST /notifications/{notification_id}/read`
 
-판독에 실패하면 명세서를 올린 사용자에게 "다시 올려 달라"는 알림이 1건 만들어진다 (US-03 실패·거절). 푸시·문자 같은 발송 방식은 미정이라, 화면이 이 API로 내 알림을 가져간다. 지금 알림이 만들어지는 경우는 판독 실패뿐이다.
+알림이 만들어지는 경우는 다음과 같다. 푸시·문자 같은 발송 방식은 미정이라, 화면이 이 API로 내 알림을 가져간다.
+
+- 판독 완료 (US-03): 명세서를 올린 사용자에게 "명세서 판독이 끝났습니다. 판독 결과를 확인해 주세요" 1건
+- 판독 실패 (US-03 실패·거절): 명세서를 올린 사용자에게 "다시 올려 달라"는 알림 1건 (`read_error`와 같은 내용)
+- 최종 금액 한도 초과로 사장 승인 대기가 됐을 때: 그 매장 사장님들에게 1건씩
 
 ### 내 알림 목록 — `GET /notifications`
 
@@ -556,5 +561,5 @@ X-User-Id: 2
 | 변경 이력 열람 범위(사장님만인지)와 보존 기간 | 팀 (client-meeting-1 피드백 9) |
 | `ChangeHistory`를 필드별 action/old/new 이력(문자열 값)으로 바꿀지 — 신은총님 쪽 설계였다. 두 설계의 장단점(JSON 객체 그대로 vs 필드별 조회 용이성)을 팀이 비교해 정한다 | 팀 |
 | 판독 로그 `cost`의 통화 단위 | 미정 |
-| 알림 발송 방식(푸시·문자 등)과, 판독 실패 말고도 알림을 보낼지 (예: 사장 승인 대기가 생겼을 때) | 팀 |
+| 알림 발송 방식(푸시·문자 등)과, 금액 한도 초과 말고 다른 사장 승인 대기 사유에도 알림을 보낼지 | 팀 |
 | 사장님 검토 기기 (태블릿 또는 PC) | 다음 미팅 |

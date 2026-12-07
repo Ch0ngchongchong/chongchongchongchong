@@ -5,10 +5,12 @@
 
 import pytest
 
-OWNER = {"X-User-Id": "1"}
-STAFF = {"X-User-Id": "2"}
-OTHER_STORE_OWNER = {"X-User-Id": "3"}
-OTHER_STAFF = {"X-User-Id": "4"}  # store 1의 또 다른 직원 (담당 아님)
+from tests.auth_headers import auth_headers
+
+OWNER = auth_headers(1)
+STAFF = auth_headers(2)
+OTHER_STORE_OWNER = auth_headers(3)
+OTHER_STAFF = auth_headers(4)  # store 1의 또 다른 직원 (담당 아님)
 
 SEOUL_MILK = {
     "product_code": "P-0123",
@@ -229,6 +231,65 @@ def test_price_difference_goes_to_owner_approval(client, product_id, inspection_
 
 # R8: price_alert_threshold_percent를 사장님이 설정하면, 그 비율 안에서는
 # 단가가 달라도 경고하지 않는다 (2026-11-16 멘토 데모 피드백 팀 결정)
+def test_staff_corrects_misread_unit_price_before_confirm(
+    client, product_id, inspection_id
+):
+    # OCR·LLM이 단가를 잘못 읽어 '단가 다름'이 됐지만, 직원이 실제 단가로
+    # 고치면 발주와 다시 맞아 사장 승인 없이 확정된다
+    _upload(client, inspection_id, "서울우유 1000ml 10개 × 2,900원\n".encode())
+    [line] = _get(client, inspection_id)["lines"]
+    assert line["match_status"] == "단가 다름"
+
+    client.patch(
+        f"/inspections/{inspection_id}/lines/{line['id']}",
+        json={"unit_price": 2650},
+        headers=STAFF,
+    )
+    assert _get(client, inspection_id)["lines"][0]["match_status"] == "일치"
+
+    response = client.post(f"/inspections/{inspection_id}/confirm", headers=STAFF)
+    assert response.json()["status"] == "재고 반영 완료"
+    assert _stock(client, product_id) == 10
+
+
+def test_staff_corrects_misread_amount_resolves_summary_mismatch(
+    client, product_id, inspection_id
+):
+    # 줄 금액을 잘못 읽어 합계와 달랐지만(규칙 검증 실패), 직원이 실제
+    # 금액으로 고치면 합계가 다시 맞아 summary-check 없이도 확정된다
+    statement = "서울우유 1000ml 10개 × 2,650원 = 26,000원\n합계 26,500원\n"
+    _upload(client, inspection_id, statement.encode())
+    draft = _get(client, inspection_id)
+    assert draft["summary_mismatch"] is True
+    [line] = draft["lines"]
+
+    client.patch(
+        f"/inspections/{inspection_id}/lines/{line['id']}",
+        json={"amount": 26500},
+        headers=STAFF,
+    )
+    assert _get(client, inspection_id)["summary_mismatch"] is False
+
+    response = client.post(f"/inspections/{inspection_id}/confirm", headers=STAFF)
+    assert response.json()["status"] == "재고 반영 완료"
+    assert _stock(client, product_id) == 10
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_nonpositive_unit_price_or_amount_update_is_rejected(
+    client, inspection_id, value
+):
+    _upload(client, inspection_id, MATCHING_STATEMENT.encode())
+    [line] = _get(client, inspection_id)["lines"]
+    response = client.patch(
+        f"/inspections/{inspection_id}/lines/{line['id']}",
+        json={"unit_price": value},
+        headers=STAFF,
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "INVALID_UNIT_PRICE_OR_AMOUNT"
+
+
 def test_price_within_threshold_does_not_need_owner_approval(
     client, product_id, inspection_id
 ):
@@ -278,6 +339,39 @@ def test_lower_price_with_threshold_is_not_flagged(client, product_id, inspectio
     assert response.json()["status"] == "재고 반영 완료"
 
 
+# 고가 상품 지정 (US-06, 미팅2 피드백 13. backlog.md에는 지정할 수 있다는
+# 조건만 있고 효과는 미확정이었다 — 2026-11-24 팀 확인: 가격 일치 여부와
+# 무관하게 항상 사장 승인 대기로 간다)
+def test_premium_product_always_goes_to_owner_approval_even_when_matching(
+    client, product_id, inspection_id
+):
+    client.patch(
+        f"/products/{product_id}",
+        json={"is_premium": True},
+        headers=OWNER,
+    )
+    # 발주·단가 모두 일치하는 명세서인데도 고가 상품이라 예외로 분류된다
+    _upload(client, inspection_id, MATCHING_STATEMENT.encode())
+    assert _get(client, inspection_id)["lines"][0]["match_status"] == "고가 상품"
+    response = client.post(
+        f"/inspections/{inspection_id}/confirm",
+        headers=STAFF,
+        json={"reason": "고가 상품 확인"},
+    )
+    assert response.json()["status"] == "사장 승인 대기"
+    assert _stock(client, product_id) == 0
+
+
+def test_staff_cannot_designate_premium_product(client, product_id):
+    response = client.patch(
+        f"/products/{product_id}",
+        json={"is_premium": True},
+        headers=STAFF,
+    )
+    assert response.status_code >= 400
+    assert client.get("/products", headers=OWNER).json()[0]["is_premium"] is False
+
+
 # 최종 금액 초과 알림 (2026-11-16 멘토 데모 피드백 팀 결정: 사장님이 발주마다
 # amount_alert_threshold를 직접 정한다)
 def test_final_amount_over_limit_goes_to_owner_approval(client, product_id):
@@ -315,6 +409,45 @@ def test_final_amount_over_limit_goes_to_owner_approval(client, product_id):
     )
     assert response.json()["status"] == "사장 승인 대기"
     assert _stock(client, product_id) == 0
+
+
+def test_final_amount_over_limit_notifies_owner(client, product_id):
+    response = client.post(
+        "/purchase-orders",
+        json={
+            "supplier": "(가상) 유제품 공급처 A",
+            "lines": [{"product_id": product_id, "quantity": 10}],
+            "amount_alert_threshold": 20000,
+        },
+        headers=OWNER,
+    )
+    order_id = response.json()["id"]
+    assert client.post(f"/purchase-orders/{order_id}/approve", headers=OWNER).is_success
+    assert client.post(
+        f"/purchase-orders/{order_id}/mark-delivered", headers=OWNER
+    ).is_success
+    new_inspection_id = client.get(
+        "/inspections", params={"status": "업로드 대기"}, headers=STAFF
+    ).json()[0]["id"]
+
+    before = client.get("/notifications", headers=OWNER).json()
+    _upload(client, new_inspection_id, MATCHING_STATEMENT.encode())
+    client.post(
+        f"/inspections/{new_inspection_id}/confirm",
+        headers=STAFF,
+        json={"reason": "금액 한도 초과 확인"},
+    )
+
+    notifications = client.get("/notifications", headers=OWNER).json()
+    assert len(notifications) == len(before) + 1
+    new_notification = notifications[-1]
+    assert new_notification["inspection_id"] == new_inspection_id
+    assert "금액" in new_notification["message"]
+    assert new_notification["read_at"] is None
+    # 직원에게는 가지 않는다 (사장님만 승인·반려할 수 있는 건이라서).
+    # 직원은 판독 완료 알림만 받는다
+    staff_notifications = client.get("/notifications", headers=STAFF).json()
+    assert not any("금액" in n["message"] for n in staff_notifications)
 
 
 def test_final_amount_within_limit_does_not_need_owner_approval(client, product_id):
@@ -779,6 +912,22 @@ def test_metrics_reflect_corrected_unknown_item(client, product_id, inspection_i
     assert metrics["field_accuracy"]["품목"] == 0.0
     assert metrics["field_accuracy"]["수량"] == 1.0
     assert metrics["field_accuracy"]["단위"] == 1.0
+    assert metrics["corrected_line_ratio"] == 1.0
+
+
+def test_metrics_reflect_corrected_unit_price(client, product_id, inspection_id):
+    _upload(client, inspection_id, "서울우유 1000ml 10개 × 2,900원\n".encode())
+    [line] = _get(client, inspection_id)["lines"]
+    client.patch(
+        f"/inspections/{inspection_id}/lines/{line['id']}",
+        json={"unit_price": 2650},
+        headers=STAFF,
+    )
+    client.post(f"/inspections/{inspection_id}/confirm", headers=STAFF)
+    metrics = client.get(f"/inspections/{inspection_id}/metrics", headers=OWNER).json()
+    # 단가는 고쳐서 틀렸다고 센다. 금액은 명세서에 없어(None == None) 맞다고 센다
+    assert metrics["field_accuracy"]["단가"] == 0.0
+    assert metrics["field_accuracy"]["금액"] == 1.0
     assert metrics["corrected_line_ratio"] == 1.0
 
 
